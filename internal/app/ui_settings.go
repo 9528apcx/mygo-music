@@ -440,7 +440,7 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 		})
 	})
 
-	add("lastfm", T("Last.fm"), iconRadio, func(row settingsRow, block settingsBlock) {
+	add("lastfm", T("Last.fm"), iconLastFM, func(row settingsRow, block settingsBlock) {
 		a.lastfmSettings(c, row, block, p)
 	})
 
