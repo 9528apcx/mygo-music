@@ -146,6 +146,9 @@ func (a *app) settingsView(c *ui.Context) {
 	p := paletteFor(&t)
 	useAccent(&t, p)
 	c.SetTheme(&t)
+	if runtime.GOOS != "darwin" {
+		c.SetMenuPresentation(ui.PopoverMenus)
+	}
 	c.Root().Background(p.bg)
 	c.OnShortcut(ui.Cmd, ui.KeyW, func() { a.settingsWin.Close() })
 	c.OnShortcut(ui.Cmd, ui.KeyF, func() { a.settingsSearchBox.Focus(c) })
