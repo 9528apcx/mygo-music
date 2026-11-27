@@ -539,6 +539,131 @@ func TestAlbumLinkInRow(t *testing.T) {
 	}
 }
 
+// The album header supports copying either the selected text or the whole name.
+func TestAlbumHeaderCopiesName(t *testing.T) {
+	const name = "迷跡波 — Live Edition"
+	a := catalogApp()
+	a.albums["8"].album.Album.Name = name
+	a.open(route{page: pageAlbum, id: "8"})
+	tt := ui.NewTester(a.view, 1200, 800)
+	if err := tt.Click(name); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(ui.Cmd, ui.KeyC)
+	if got := tt.Clipboard(); got != name {
+		t.Errorf("copying selected text gave %q", got)
+	}
+
+	var copied string
+	real := copyText
+	copyText = func(text string) error { copied = text; return nil }
+	defer func() { copyText = real }()
+	if err := tt.RightClick(name); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("Copy Album Name"); err != nil {
+		t.Fatal(err)
+	}
+	if copied != name {
+		t.Fatalf("the menu copied %q, want %q", copied, name)
+	}
+}
+
+// Artist names copy from album credits and from the artist heading, while a
+// left click on linked credits still opens the artist.
+func TestCopyArtistName(t *testing.T) {
+	a := catalogApp()
+	const name = "Solo Artist"
+	a.albums["8"].album.Album.Artists = []music.Artist{{ID: "7", Name: name}, {Name: "Guest Artist"}}
+	a.artists["7"].page.Artist.Name = name
+	var copied string
+	real := copyText
+	copyText = func(text string) error { copied = text; return nil }
+	t.Cleanup(func() { copyText = real })
+	a.open(route{page: pageAlbum, id: "8"})
+	tt := ui.NewTester(a.view, 1200, 800)
+	checkMenu := func(want string) {
+		t.Helper()
+		if err := tt.ChooseMenuItem("Copy Artist Name"); err != nil {
+			t.Fatal(err)
+		}
+		if copied != want {
+			t.Fatalf("copied %q, want %q", copied, want)
+		}
+		copied = ""
+	}
+	if err := tt.RightClick(name); err != nil {
+		t.Fatal(err)
+	}
+	checkMenu(name)
+	credit, ok := tt.Find(name)
+	if !ok {
+		t.Fatal("no linked artist")
+	}
+	tt.RightClickAt(credit.X+credit.W+20, credit.Y+credit.H/2)
+	checkMenu("Guest Artist")
+	if err := tt.Click(name); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.route.page != pageArtist || a.route.id != "7" {
+		t.Fatalf("artist link opened %+v", a.route)
+	}
+	if err := tt.Click(name); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(ui.Cmd, ui.KeyC)
+	if got := tt.Clipboard(); got != name {
+		t.Fatalf("copied selected artist name %q, want %q", got, name)
+	}
+	if err := tt.RightClick(name); err != nil {
+		t.Fatal(err)
+	}
+	checkMenu(name)
+}
+
+// Opening a saved album uses the list's status even when its details omit it.
+func TestOpenSavedAlbumCanRemoveIt(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cached=%t", cached), func(t *testing.T) {
+			a := catalogApp()
+			ch := posts(a)
+			asked := make(chan bool, 1)
+			al := a.albums["8"].album
+			if !cached {
+				delete(a.albums, "8")
+			}
+			fake(a).album = func(id string) (*music.AlbumPage, error) { return al, nil }
+			fake(a).savedAlbums = func(int) (*music.AlbumList, error) {
+				return &music.AlbumList{Albums: []music.Album{{ID: "8", Name: al.Album.Name}}}, nil
+			}
+			fake(a).saveAlbum = func(_ string, on bool) error { asked <- on; return nil }
+			a.account = &music.Account{ID: "1"}
+			without(a, "isLiked")
+			a.open(route{page: pageSavedAlbums})
+			runPost(t, ch)
+			tt := ui.NewTester(a.view, 1200, 800)
+			tt.Frame()
+			if err := tt.Click(al.Album.Name); err != nil {
+				t.Fatal(err)
+			}
+			if !cached {
+				runPost(t, ch)
+			}
+			tt.Frame()
+			if err := tt.Click("Saved"); err != nil {
+				t.Fatal(err)
+			}
+			if wait(t, asked, "the removal") || a.albums["8"].album.Album.Saved {
+				t.Fatal("the action did not remove the album from saved")
+			}
+			runPost(t, ch)
+		})
+	}
+}
+
 // Save on an album saves it at once and asks the source to, and the list of
 // those saved loads anew once it took it.
 func TestSaveAlbum(t *testing.T) {

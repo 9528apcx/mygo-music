@@ -73,13 +73,18 @@ func (a *app) upstreamUpdateRows(c *ui.Context, row settingsRow, p palette) {
 			continue
 		}
 		plug := pluginOf(lib)
-		if plug == nil || plug.Origin() == nil || plug.Origin().Repo != customNetEaseRepo {
+		if plug == nil {
 			continue
 		}
-		row(T("Custom NetEase Plugin"), "", func() {
+		origin := plug.Origin()
+		if origin == nil {
+			row(T("Installed NetEase Plugin"), T("Installed locally · No automatic updates"), func() {})
+			break
+		}
+		row(T("Installed NetEase Plugin"), Tf("Update source: %s · %s", origin.Repo, origin.Version), func() {
 			a.pluginUpdateError(c, lib, p)
 			a.pluginUpdateButton(c, lib)
-			if ui.Button(c.Key("check-custom-netease"), T("Check for Updates")).Disabled(a.installer.checked[lib.id] == checking).Clicked() {
+			if ui.Button(c.Key("check-custom-netease"), T("Check for Plugin Updates")).Disabled(a.installer.checked[lib.id] == checking).Clicked() {
 				a.checkPluginUpdate(lib)
 			}
 		})

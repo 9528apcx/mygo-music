@@ -107,8 +107,9 @@ type library struct {
 	stationsOnce bool
 	stationsErr  string
 
-	savedAlbums      []music.Album
-	savedAlbumsPaged paged
+	savedAlbums           []music.Album
+	savedAlbumsPaged      paged
+	savedAlbumsGeneration uint64
 }
 
 func newLibrary(src music.Source) *library {
@@ -131,9 +132,14 @@ func (l *library) forget() {
 	l.searches = map[route]*searchData{}
 	l.liked = nil
 	l.likedList, l.likedPaged, l.likedAt = nil, paged{}, time.Time{}
-	l.savedAlbums, l.savedAlbumsPaged = nil, paged{}
+	l.forgetSavedAlbums()
 	l.subscribed, l.subscribedOnce = nil, false
 	l.stations, l.stationsOnce = nil, false
+}
+
+func (l *library) forgetSavedAlbums() {
+	l.savedAlbums, l.savedAlbumsPaged = nil, paged{}
+	l.savedAlbumsGeneration++
 }
 
 // can reports whether the source does what's named.

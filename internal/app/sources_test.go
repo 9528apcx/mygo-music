@@ -1497,6 +1497,26 @@ func TestCheckPluginUpdateNow(t *testing.T) {
 	settled(tt)
 }
 
+// Checking a repository with no published package clears its cached source update.
+func TestCheckPluginUpdateWithoutPublishedPackage(t *testing.T) {
+	was := latestPlugin
+	t.Cleanup(func() { latestPlugin = was })
+	latestPlugin = func(string) (*plugin.Release, error) {
+		return nil, plugin.ErrNoReleasePackage
+	}
+	a := newTestApp()
+	ch := posts(a)
+	addFake(a, githubPlugin(t))
+	a.settings.PluginUpdates = map[string]string{"gh": "0123456789ab"}
+	a.installer.found = map[string]*plugin.Release{"gh": {Version: "0123456789ab"}}
+	lib := a.allLibs[len(a.allLibs)-1]
+	a.checkPluginUpdate(lib)
+	runPost(t, ch)
+	if a.installer.checked["gh"] != noReleasePackage || a.settings.PluginUpdates["gh"] != "" || a.installer.found["gh"] != nil {
+		t.Fatalf("check: %v, available: %v, cached: %v", a.installer.checked, a.settings.PluginUpdates, a.installer.found)
+	}
+}
+
 // Updating a plugin installs the version its check found without asking GitHub
 // what's there again, as each ask counts against its limit; once the app has
 // opened again and it's forgotten what was found, it asks.

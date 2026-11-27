@@ -35,10 +35,21 @@ var linkScheme = func() string {
 
 // These reach GitHub, and the disk; tests replace them.
 var (
-	fetchPlugin  = plugin.Fetch
+	fetchPlugin = func(repo, dir string) (*plugin.Pending, error) {
+		rel, err := latestPlugin(repo)
+		if err != nil {
+			return nil, err
+		}
+		return fetchRelease(rel, dir)
+	}
 	fetchRelease = plugin.FetchRelease
-	latestPlugin = plugin.Latest
-	openPlugin   = plugin.Open
+	latestPlugin = func(repo string) (*plugin.Release, error) {
+		if strings.EqualFold(repo, customNetEaseRepo) {
+			return plugin.LatestPackage(repo)
+		}
+		return plugin.Latest(repo)
+	}
+	openPlugin = plugin.Open
 )
 
 // pickPlugin asks the listener for a plugin's folder, or a zip of one, with a
@@ -109,6 +120,7 @@ const (
 	checking checkResult = iota + 1
 	upToDate
 	checkFailed
+	noReleasePackage
 )
 
 // askForRepo opens the dialog that asks for a repository to install from.
@@ -199,6 +211,9 @@ func (a *app) installFromDisk(folder bool) {
 
 // installError says what went wrong, in the listener's language if it can.
 func installError(err error) string {
+	if errors.Is(err, plugin.ErrNoReleasePackage) {
+		return T("No installable plugin release has been published")
+	}
 	if errors.Is(err, plugin.ErrNoRepo) {
 		return T("There's no such public repository on GitHub")
 	}
@@ -343,6 +358,9 @@ func (a *app) checkPluginUpdates() {
 		found, releases := map[string]string{}, map[string]*plugin.Release{}
 		for id, o := range origins {
 			rel, err := latestPlugin(o.Repo)
+			if errors.Is(err, plugin.ErrNoReleasePackage) {
+				continue
+			}
 			if err != nil {
 				log.Printf("checking plugin %s: %v", id, err)
 				continue
@@ -382,6 +400,11 @@ func (a *app) checkPluginUpdate(lib *library) {
 		rel, err := latestPlugin(o.Repo)
 		a.post(func() {
 			switch {
+			case errors.Is(err, plugin.ErrNoReleasePackage):
+				in.checked[id] = noReleasePackage
+				delete(a.settings.PluginUpdates, id)
+				delete(in.found, id)
+				a.settings.save()
 			case err != nil:
 				log.Printf("checking plugin %s: %v", id, err)
 				in.checked[id] = checkFailed
@@ -640,6 +663,8 @@ func (a *app) pluginUpdateError(c *ui.Context, lib *library, p palette) {
 		ui.Text(c, T("Up to date")).FontSize(12).TextColor(p.muted)
 	case checkFailed:
 		ui.Text(c, T("Couldn't check for updates")).FontSize(12).TextColor(p.accent)
+	case noReleasePackage:
+		ui.Text(c, T("No installable plugin release has been published")).FontSize(12).TextColor(p.muted)
 	}
 }
 

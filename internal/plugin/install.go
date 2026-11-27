@@ -69,6 +69,9 @@ type Pending struct {
 // ErrNoRepo says there's no such public repository.
 var ErrNoRepo = errors.New("no such public repository on GitHub")
 
+// ErrNoReleasePackage means GitHub has no published, compatible ZIP asset.
+var ErrNoReleasePackage = errors.New("no published plugin package")
+
 // githubAPI is GitHub's API; tests replace it, and installClient.
 var (
 	githubAPI     = "https://api.github.com"
@@ -216,6 +219,15 @@ func githubGet(path string, out any) (status int, err error) {
 
 // Latest finds what a repository offers now.
 func Latest(repo string) (*Release, error) {
+	return latest(repo, false)
+}
+
+// LatestPackage finds a published ZIP asset without falling back to source.
+func LatestPackage(repo string) (*Release, error) {
+	return latest(repo, true)
+}
+
+func latest(repo string, packageOnly bool) (*Release, error) {
 	var rel struct {
 		Tag    string `json:"tag_name"`
 		Zip    string `json:"zipball_url"`
@@ -241,8 +253,13 @@ func Latest(repo string) (*Release, error) {
 			if withToken() && rel.Assets[at].API != "" {
 				url = rel.Assets[at].API
 			}
+		} else if packageOnly {
+			return nil, ErrNoReleasePackage
 		}
 		return &Release{Repo: repo, Version: rel.Tag, url: url}, nil
+	}
+	if packageOnly {
+		return nil, ErrNoReleasePackage
 	}
 	// No release: the latest commit of its default branch.
 	var commit struct {

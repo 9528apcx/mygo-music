@@ -510,8 +510,8 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 				}
 			})
 			row(Tf("Current Version %s", mygo.App.Version()), "", func() {
-				if ui.Button(c.Key("check-updates"), T("Check for Updates")).Clicked() {
-					checkForUpdates()
+				if ui.Button(c.Key("check-updates"), T("Check for Updates")).Disabled(a.checkingAppUpdate).Clicked() {
+					a.checkAppUpdates()
 				}
 			})
 		})

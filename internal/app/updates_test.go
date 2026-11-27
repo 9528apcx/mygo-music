@@ -1,11 +1,43 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
+
+// A draft-only update channel shows an informational message and keeps the native
+// updater for published versions and actual failures.
+func TestCheckCustomAppUpdatesBeforeFirstRelease(t *testing.T) {
+	wasCheck, wasNative, wasNotice := checkAppRelease, checkForUpdates, showUnpublishedAppUpdate
+	t.Cleanup(func() {
+		checkAppRelease, checkForUpdates, showUnpublishedAppUpdate = wasCheck, wasNative, wasNotice
+	})
+	var checked, notices int
+	checkForUpdates = func() { checked++ }
+	showUnpublishedAppUpdate = func(*mygo.Window) { notices++ }
+	a := newTestApp()
+	ch := posts(a)
+	for _, tc := range []struct {
+		err              error
+		checked, notices int
+	}{
+		{errors.New("mygo: checking for updates: no release is published in owner/repo tagged custom-v"), 0, 1},
+		{errors.New("mygo: checking for updates: GitHub responded 503"), 1, 1},
+		{nil, 2, 1},
+	} {
+		checkAppRelease = func(context.Context) (*mygo.Update, error) { return nil, tc.err }
+		a.checkCustomAppUpdates()
+		runPost(t, ch)
+		if checked != tc.checked || notices != tc.notices {
+			t.Fatalf("after %v: native checks %d, notices %d", tc.err, checked, notices)
+		}
+	}
+}
 
 // fakeUpdater swaps the update plugin's preferences for ones in memory,
 // counting the checks asked for, until the returned function puts them

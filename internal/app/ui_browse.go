@@ -18,10 +18,11 @@ import (
 
 // browseData is what the app has of a page, kept as it loads anew.
 type browseData struct {
-	page    *music.Browse
-	at      time.Time // when page came
-	loading bool
-	err     string
+	page     *music.Browse
+	at       time.Time // when page came
+	loading  bool
+	err      string
+	releases *releaseFeedState
 }
 
 // loadBrowse loads a page, unless it has, or again. One loaded longer than
@@ -48,7 +49,17 @@ func (a *app) loadBrowse(lib *library, page string, again bool) {
 				d.err = a.problem(lib, err, T("Couldn't load this page"))
 				return
 			}
-			d.page, d.at = b, time.Now()
+			d.at = time.Now()
+			if d.releases != nil && b.Releases != nil {
+				d.releases.pending = b
+				return
+			}
+			d.page = b
+			if b.Releases != nil {
+				d.releases = &releaseFeedState{}
+			} else {
+				d.releases = nil
+			}
 		})
 	}()
 }
@@ -63,6 +74,10 @@ func (a *app) browsePage(c *ui.Context) {
 			return
 		}
 		a.trackSkeleton(c, a.pageShimmer(c), true, func(c *ui.Context) {})
+		return
+	}
+	if d.page.Releases != nil {
+		a.releaseFeed(c, lib, d)
 		return
 	}
 	a.browseRows(c, d.page, id, func(c *ui.Context) { a.browseHeader(c, d.page) })

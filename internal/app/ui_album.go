@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,6 +48,9 @@ func (a *app) loadAlbum(lib *library, id string) {
 			if err != nil {
 				d.err = a.problem(lib, err, T("Couldn't load this album"))
 				return
+			}
+			if slices.ContainsFunc(lib.savedAlbums, func(saved music.Album) bool { return saved.ID == id }) {
+				al.Album.Saved = true
 			}
 			d.album = al
 		})
@@ -158,13 +162,24 @@ func (a *app) albumHeader(c *ui.Context, d *albumData) {
 	p := a.pal
 	al := &d.album.Album
 	tracks := d.album.Tracks
+	coverSize := float32(212)
+	if w, _ := c.Size(); w < 940 {
+		coverSize = 192
+	}
 	ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 26, 0).Children(func() {
-		ui.Box(c).Size(212, 212).Radius(14).Shadow(0, 18, 40, -10, p.cardShade).Children(func() {
+		ui.Box(c).Size(coverSize, coverSize).Radius(14).Shadow(0, 18, 40, -10, p.cardShade).Children(func() {
 			a.coverFill(c, al.ImageURL, 600, 14)
 		})
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
 			ui.Text(c, T("Album")).FontSize(12).FontWeight(600).TextColor(p.accent)
-			ui.Text(c, al.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2)
+			ui.Text(c, al.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2).
+				Selectable().ContextMenu(func(m *ui.Menu) {
+				if m.Item(T("Copy Album Name")).Chosen() {
+					copyText(al.Name)
+				}
+				m.Separator()
+				m.EditItems()
+			})
 			ui.RichText(c).FontSize(13).TextColor(p.muted).Children(func() {
 				for i, ar := range al.Artists {
 					if i > 0 {
@@ -173,7 +188,7 @@ func (a *app) albumHeader(c *ui.Context, d *albumData) {
 					if ar.ID != "" && a.can("artist") {
 						a.link(c.Key(i), ar.Name, p.muted, p.text, route{page: pageArtist, id: ar.ID})
 					} else {
-						ui.Text(c, ar.Name)
+						ui.Text(c.Key(i), ar.Name).ContextMenu(artistNameMenu(ar.Name))
 					}
 				}
 				meta := []string{i18n.Songs(len(tracks))}
@@ -197,19 +212,21 @@ func (a *app) albumHeader(c *ui.Context, d *albumData) {
 				}
 				ui.Text(c, sep+strings.Join(meta, " · "))
 			})
-			ui.Row(c).Gap(10).Margin(10, 0, 0, 0).Children(func() {
+			ui.Row(c).Wrap().Gap(10).AlignItems(ui.Center).Margin(10, 0, 0, 0).Children(func() {
 				a.playButtons(c, tracks)
+				buttonBG := p.hover.Over(p.bg)
 				if a.can("saveAlbum") {
 					icon, label := iconPlus, TC("Save", "library")
 					if al.Saved {
 						icon, label = iconCheck, T("Saved")
 					}
-					if pillButton(c.Key("save"), icon, label, p.hover.Over(p.bg), p.text).Clicked() {
+					if pillButton(c.Key("save"), icon, label, buttonBG, p.text).Clicked() {
 						a.toggleAlbumSaved(a.library, d)
 					}
 				}
 				if writer := noteWriter(a.library); writer != nil && al.ID != "" && !strings.HasPrefix(al.ID, "show:") {
-					if iconButton(c.Key("share-note"), iconShare, 18, p.muted, T("Share to Music Notes")).Clicked() {
+					if pillButton(c.Key("share-note"), iconShare, "", buttonBG, p.text).Width(36).PaddingX(0).Justify(ui.Center).
+						Label(T("Share to Music Notes")).Clicked() {
 						a.openMusicNote(a.library, writer, "album", al.ID, al.Name)
 					}
 				}
@@ -334,7 +351,7 @@ func (a *app) toggleAlbumSaved(lib *library, d *albumData) {
 				return
 			}
 			// Their page lists it, or doesn't, once it loads anew.
-			lib.savedAlbums, lib.savedAlbumsPaged = nil, paged{}
+			lib.forgetSavedAlbums()
 			if a.route.page == pageSavedAlbums && a.route.src == lib.id {
 				a.loadSavedAlbums(lib)
 			}
@@ -348,16 +365,24 @@ func (a *app) loadSavedAlbums(lib *library) {
 		return
 	}
 	lib.savedAlbumsPaged.loading, lib.savedAlbumsPaged.err = true, ""
-	offset := len(lib.savedAlbums)
+	offset, generation := len(lib.savedAlbums), lib.savedAlbumsGeneration
 	go func() {
 		page, err := answered(lib.src.SavedAlbums(offset))
 		a.post(func() {
+			if lib.savedAlbumsGeneration != generation {
+				return
+			}
 			lib.savedAlbumsPaged.loading = false
 			if err != nil {
 				lib.savedAlbumsPaged.err = a.problem(lib, err, T("Couldn't load your albums"))
 				return
 			}
 			lib.savedAlbums = append(lib.savedAlbums, page.Albums...)
+			for _, al := range page.Albums {
+				if d := lib.albums[al.ID]; d != nil && d.album != nil && !d.saving {
+					d.album.Album.Saved = true
+				}
+			}
 			lib.savedAlbumsPaged.loaded, lib.savedAlbumsPaged.more = true, page.More && len(page.Albums) > 0
 		})
 	}()

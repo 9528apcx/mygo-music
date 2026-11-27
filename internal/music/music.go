@@ -220,8 +220,24 @@ type Browse struct {
 	// avatar, which heads it round, as an artist's photo heads theirs.
 	ImageURL string `json:"imageUrl,omitempty"`
 	// Description goes under the title, a line to each line of it.
-	Description string    `json:"description,omitempty"`
-	Sections    []Section `json:"sections,omitempty"`
+	Description string       `json:"description,omitempty"`
+	Sections    []Section    `json:"sections,omitempty"`
+	Releases    *ReleaseFeed `json:"releases,omitempty"`
+}
+
+// ReleaseFeed lists recent releases in the source's order and can append an older page.
+type ReleaseFeed struct {
+	Items    []Release `json:"items"`
+	NextPage string    `json:"nextPage,omitempty"`
+	Empty    string    `json:"empty,omitempty"`
+}
+
+// Release is an album or a standalone track, with its type and date as supplied by the source.
+type Release struct {
+	Album    *Album `json:"album,omitempty"`
+	Track    *Track `json:"track,omitempty"`
+	Kind     string `json:"kind,omitempty"`
+	Released string `json:"released,omitempty"`
 }
 
 // Section is a heading over what it lists. A section may hold several kinds,

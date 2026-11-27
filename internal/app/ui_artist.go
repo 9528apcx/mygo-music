@@ -29,7 +29,7 @@ func (a *app) artistLinks(c *ui.Context, tr *music.Track, color, hover ui.Color,
 			case ar.ID != "" && lib.can("artist"):
 				a.link(c.Key(i), ar.Name, color, hover, route{page: pageArtist, src: lib.id, id: ar.ID})
 			default:
-				ui.Text(c, ar.Name)
+				ui.Text(c.Key(i), ar.Name).ContextMenu(artistNameMenu(ar.Name))
 			}
 		}
 		if len(album) > 0 && album[0] && tr.Album.Name != "" {
@@ -51,11 +51,23 @@ func (a *app) artistLinks(c *ui.Context, tr *music.Track, color, hover ui.Color,
 // link is text in a RichText that opens a page.
 func (a *app) link(c *ui.Context, text string, color, hover ui.Color, r route) {
 	link := ui.Link(c, text, "").TextColor(color)
+	if r.page == pageArtist {
+		link.ContextMenu(artistNameMenu(text))
+	}
 	if link.Hovered() {
 		link.TextColor(hover)
 	}
 	// Once built: a song's row is in a list, which a new page resets.
 	link.OnClick(func() { a.openPage(r) })
+}
+
+func artistNameMenu(name string) func(*ui.Menu) {
+	return func(m *ui.Menu) {
+		if m.Item(T("Copy Artist Name")).Chosen() {
+			copyText(name)
+		}
+		m.EditItems()
+	}
 }
 
 // openPage opens a page in the main window, from wherever a link to it
@@ -208,7 +220,8 @@ func (a *app) artistHeader(c *ui.Context, d *artistData) {
 		})
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
 			ui.Text(c, T("Artist")).FontSize(12).FontWeight(600).TextColor(p.accent)
-			ui.Text(c, ar.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2)
+			ui.Text(c, ar.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2).
+				Selectable().ContextMenu(artistNameMenu(ar.Name))
 			var meta []string
 			if len(songs) > 0 {
 				meta = append(meta, i18n.Songs(len(songs)))

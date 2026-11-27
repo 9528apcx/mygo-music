@@ -124,7 +124,7 @@ func roundButton(c *ui.Context, size float32, color ui.Color, label string) ui.E
 	return b
 }
 
-// pillButton is a rounded button with an icon and a label.
+// pillButton is a rounded button with an optional icon or label.
 func pillButton(c *ui.Context, icon *ui.SVG, label string, bg, fg ui.Color) ui.Element {
 	b := ui.ButtonBase(c).Height(36).PaddingX(18).Gap(8).Radius(999).AlignItems(ui.Center).TextColor(fg)
 	fill := bg
@@ -141,7 +141,9 @@ func pillButton(c *ui.Context, icon *ui.SVG, label string, bg, fg ui.Color) ui.E
 		if icon != nil {
 			ui.Icon(c, icon).Size(14, 14)
 		}
-		ui.Text(c, label).FontSize(14).FontWeight(600).SingleLine()
+		if label != "" {
+			ui.Text(c, label).FontSize(14).FontWeight(600).SingleLine()
+		}
 	})
 	return b
 }

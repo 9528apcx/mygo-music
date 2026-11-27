@@ -171,6 +171,35 @@ func TestInstallFromCommit(t *testing.T) {
 	}
 }
 
+// A repository that requires a packaged build must not advertise its source as an update.
+func TestLatestPackageRequiresReleaseZip(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		tag    string
+		assets []string
+	}{
+		{name: "unpublished"},
+		{name: "source only", tag: "v1"},
+		{name: "installable", tag: "v1", assets: []string{"plugin.zip"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &github{tag: tc.tag, assets: tc.assets, sha: "0123456789abcdef0123"}
+			g.start(t)
+			release, err := LatestPackage("owner/repo")
+			if len(tc.assets) == 0 {
+				if !errors.Is(err, ErrNoReleasePackage) || release != nil {
+					t.Fatalf("release %v, error %v", release, err)
+				}
+			} else if err != nil || release.Version != tc.tag {
+				t.Fatalf("release %v, error %v", release, err)
+			}
+			if len(g.got) != 1 {
+				t.Fatalf("expected only a release lookup, got %v", g.got)
+			}
+		})
+	}
+}
+
 // Updating replaces the plugin's files, those gone included, and leaves its data;
 // what it replaces runs no more, and a newer version is what says there's one.
 func TestUpdateKeepsData(t *testing.T) {

@@ -164,12 +164,11 @@ func drawSmoke(p *ui.Painter, x, y float32, now time.Time, loud float32, color u
 	}
 }
 
-// tickTimes redraws the view as the next second of the track begins, for
-// the times shown.
+// tickTimes redraws the view when clock rounds up to the next second.
 func (a *app) tickTimes(c *ui.Context) {
 	if a.pl.Playing() && a.pl.Ready() {
-		pos := a.pl.Position()
-		c.After(time.Second - pos%time.Second + 10*time.Millisecond)
+		phase := (a.pl.Position() + time.Second/2) % time.Second
+		c.After(time.Second - phase + 10*time.Millisecond)
 	}
 }
 

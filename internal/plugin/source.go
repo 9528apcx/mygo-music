@@ -20,6 +20,13 @@ func (p *Plugin) stamp(tracks []music.Track) {
 }
 
 func (p *Plugin) stampBrowse(b *music.Browse) {
+	if b.Releases != nil {
+		for _, release := range b.Releases.Items {
+			if release.Track != nil {
+				release.Track.Source = p.manifest.ID
+			}
+		}
+	}
 	for i := range b.Sections {
 		s := &b.Sections[i]
 		p.stamp(s.Tracks)
