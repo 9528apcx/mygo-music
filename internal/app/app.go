@@ -366,7 +366,7 @@ func Run() error {
 		}
 		a.volume = a.settings.Volume
 		a.pl.SetVolume(a.volume)
-		a.win = mygo.NewWindow(mygo.WindowOptions{
+		winOpts := mygo.WindowOptions{
 			Title:         mygo.App.Name(),
 			Width:         1180,
 			Height:        780,
@@ -379,10 +379,13 @@ func Run() error {
 			// Inset from the corner, within the sidebar, as macOS 26's
 			// apps with a sidebar place them.
 			TrafficLightPosition: &mygo.Point{X: 20, Y: 20},
-			Vibrancy:             mygo.VibrancySidebar,
 			BackgroundColor:      "light-dark(#ffffff, #141416)",
 			Content:              ui.View(a.view),
-		})
+		}
+		if runtime.GOOS == "darwin" {
+			winOpts.Vibrancy = mygo.VibrancySidebar
+		}
+		a.win = mygo.NewWindow(winOpts)
 		a.setMenu()
 		a.boot()
 		// The notch player is macOS's, over its menu bar: elsewhere it would

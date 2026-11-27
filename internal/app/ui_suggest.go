@@ -61,9 +61,11 @@ func (a *app) searchField(c *ui.Context) {
 	p := a.pal
 	// The input fills the field, under its icon, so a click anywhere on the
 	// field focuses it.
-	field := ui.Row(c).Height(32).Radius(9).AlignItems(ui.Stretch).Margin(0, 0, 14, 0)
+	field := ui.Row(c).Height(32).Radius(9).AlignItems(ui.Stretch).Margin(0, 0, 12, 0)
 	if c.Focused(a.searchBox) {
 		field.Background(p.bg).Shadow(0, 0, 0, 3, p.accent.Alpha(0.25)).Border(1, p.accent.Alpha(0.6))
+	} else if !p.dark {
+		field.Background(p.bg).Border(1, p.hairline).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.03))
 	} else {
 		field.Background(p.hover).Border(1, p.hairline)
 	}

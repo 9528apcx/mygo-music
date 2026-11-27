@@ -268,13 +268,13 @@ func (a *app) accountRow(c *ui.Context) {
 	// As tall as what takes its place, and no way to sign in to whoever may be.
 	if lib.account == nil && lib.accountUnknown() {
 		s := a.pageShimmer(c)
-		ui.Row(c.Key("account-unknown")).Height(40).PaddingX(8).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("account-unknown")).Height(40).PaddingX(10).Gap(10).AlignItems(ui.Center).Children(func() {
 			s.bone(c, 13).Size(26, 26)
 			s.text(c, 13, 1.3).Width(96)
 		})
 		return
 	}
-	b := ui.ButtonBase(c.Key("account")).Height(40).PaddingX(8).Gap(10).Radius(10).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
+	b := ui.ButtonBase(c.Key("account")).Height(40).PaddingX(10).Gap(10).Radius(9).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
 	if b.Hovered() || a.accountOpen && lib.account != nil {
 		b.Background(p.hover)
 	}
@@ -403,7 +403,7 @@ func (a *app) myPlaylists(c *ui.Context, title string, lists []music.Playlist, m
 		return
 	}
 	p := a.pal
-	ui.Row(c.Key(fmt.Sprint("lists-", mine))).AlignItems(ui.Center).Margin(18, 4, 6, 6).Children(func() {
+	ui.Row(c.Key(fmt.Sprint("lists-", mine))).AlignItems(ui.Center).Margin(16, 4, 4, 6).Children(func() {
 		b := ui.ButtonBase(c.Key("toggle")).Grow(1).Height(26).PaddingX(4).Gap(6).Radius(6).
 			AlignItems(ui.Center).Justify(ui.Start).Role(ui.RoleDisclosure).Label(title)
 		if b.Clicked() {
@@ -431,7 +431,7 @@ func (a *app) myPlaylists(c *ui.Context, title string, lists []music.Playlist, m
 	for i := range lists {
 		pl := &lists[i]
 		selected := a.route.page == pagePlaylist && a.route.id == pl.ID && !a.nowPlaying
-		b := ui.ButtonBase(c.Key(pl.ID)).Height(34).PaddingX(8).Gap(10).Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(pl.Name)
+		b := ui.ButtonBase(c.Key(pl.ID)).Height(34).PaddingX(10).Gap(10).Radius(9).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(pl.Name)
 		switch {
 		case selected:
 			b.Background(p.press)

@@ -55,11 +55,16 @@ func (a *app) view(c *ui.Context) {
 				// trackList), so it shows again as it was.
 				return
 			}
-			side := ui.Column(c).Width(sidebarWidth)
+			side := ui.Column(c).Width(sidebarWidth).Shrink(0)
 			if !c.Vibrancy() {
 				side.Background(p.sidebar)
 			}
-			side.Children(func() { a.sidebar(c) })
+			side.Children(func() {
+				a.sidebar(c)
+				if !c.Vibrancy() {
+					ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Width(1).Background(p.hairline).IgnoreInput(true)
+				}
+			})
 			// Keyed, so that a popover of the sidebar opening or closing
 			// keeps what the page and its bars hold, their edges' fades.
 			ui.Box(c.Key("main")).Grow(1).Background(p.bg).Children(func() {
@@ -232,7 +237,7 @@ func (a *app) sidebar(c *ui.Context) {
 			a.searchField(c)
 		}
 
-		ui.Scroll(c.Key("nav")).TrackScroll(&a.navScroll).Grow(1).Margin(0, -6).Padding(0, 6).Gap(4).Children(func() {
+		ui.Scroll(c.Key("nav")).TrackScroll(&a.navScroll).Grow(1).Margin(0, -6).Padding(0, 6, 8, 6).Gap(2).Children(func() {
 			for _, n := range a.sidebarItems() {
 				a.navItem(c, n.icon, n.label, n.route)
 			}
@@ -245,6 +250,7 @@ func (a *app) sidebar(c *ui.Context) {
 			}
 		})
 
+		ui.Box(c).Height(1).Margin(4, 2, 6, 2).Background(a.pal.hairline)
 		// The plugins others made are the app's, whichever source is active.
 		a.navItem(c, iconPlug, T("Plugins"), route{page: pagePlugins})
 		a.accountRow(c)
@@ -254,7 +260,7 @@ func (a *app) sidebar(c *ui.Context) {
 func (a *app) navItem(c *ui.Context, icon *ui.SVG, label string, r route) {
 	p := a.pal
 	selected := a.route.page == r.page && !a.nowPlaying && (r.page != pageBrowse || a.route.id == r.id)
-	b := ui.ButtonBase(c.Key(label)).Height(34).PaddingX(10).Gap(10).Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
+	b := ui.ButtonBase(c.Key(label)).Height(34).PaddingX(10).Gap(10).Radius(9).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
 	bg := ui.Transparent
 	switch {
 	case selected:
