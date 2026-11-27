@@ -88,6 +88,12 @@ type settings struct {
 	CacheMB int `json:"cacheMB"`
 	// SearchHistory keeps submitted keywords, most recent first.
 	SearchHistory []string `json:"searchHistory,omitempty"`
+	// Last.fm native scrobbling configuration (kept strictly in local settings.json).
+	LastFMEnabled      bool   `json:"lastfmEnabled,omitempty"`
+	LastFMAPIKey       string `json:"lastfmApiKey,omitempty"`
+	LastFMSharedSecret string `json:"lastfmSharedSecret,omitempty"`
+	LastFMUser         string `json:"lastfmUser,omitempty"`
+	LastFMSessionKey   string `json:"lastfmSessionKey,omitempty"`
 
 	path string // where they were loaded from, and are saved to
 }

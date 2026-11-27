@@ -45,6 +45,11 @@ type Player struct {
 	// Changed, if set, hears that what plays, where it is or whether it
 	// plays changed.
 	Changed func()
+	// OnPlay, if set, hears once when a track begins playing.
+	OnPlay func(t music.Track)
+	// OnScrobble, if set, hears when a track ends or stops after being listened
+	// to, with when playback began and the actual elapsed audio duration.
+	OnScrobble func(t music.Track, startedAt time.Time, elapsed time.Duration)
 
 	queue   []music.Track
 	order   []int // the queue's indices in play order: shuffled or not
@@ -96,7 +101,8 @@ type Player struct {
 	volumeAsked  int
 	volumeQueued bool
 
-	recorded string // the track last told its source it played
+	recorded  string    // the track last told its source it played
+	startedAt time.Time // when the current track started playing
 
 	ahead *ahead // the next track's audio, asked for before its turn
 }
@@ -166,6 +172,16 @@ func (p *Player) ended() {
 	if p.repeat == RepeatOne {
 		p.out.Seek(0)
 		p.out.Play()
+		if p.track != nil {
+			p.startedAt = p.now()
+			if p.OnPlay != nil {
+				t := *p.track
+				if t.Duration <= 0 {
+					t.Duration = p.Duration().Milliseconds()
+				}
+				p.OnPlay(t)
+			}
+		}
 		return
 	}
 	if p.at+1 >= len(p.order) && p.feed != nil {
@@ -650,14 +666,28 @@ func (p *Player) record() {
 	if p.track == nil || !p.playing {
 		return
 	}
-	src, ok := p.sourceOf(p.track).(music.Recorder)
 	key := p.track.Source + "\x00" + p.track.ID
-	if !ok || key == p.recorded {
+	if key == p.recorded {
 		return
 	}
 	p.recorded = key
+	p.startedAt = p.now()
 	t := *p.track
-	go src.Played(t)
+	if t.Duration <= 0 {
+		t.Duration = p.Duration().Milliseconds()
+	}
+	if src, ok := p.sourceOf(p.track).(music.Recorder); ok {
+		go src.Played(t)
+	}
+	if p.OnPlay != nil {
+		p.OnPlay(t)
+	}
+}
+
+// FlushScrobble reports any accumulated listen time for the current track,
+// such as right before the application quits.
+func (p *Player) FlushScrobble() {
+	p.scrobble()
 }
 
 func (p *Player) scrobble() {
@@ -666,9 +696,23 @@ func (p *Player) scrobble() {
 	}
 	samples := p.watch.samples.Swap(0)
 	seconds := samples / int64(p.watch.SampleRate()*p.watch.Channels())
-	if src, ok := p.sourceOf(p.track).(music.Scrobbler); ok && seconds > 0 {
-		t := *p.track
-		go src.Scrobble(t, time.Duration(seconds)*time.Second)
+	if seconds <= 0 {
+		return
+	}
+	t := *p.track
+	if t.Duration <= 0 {
+		t.Duration = p.Duration().Milliseconds()
+	}
+	elapsed := time.Duration(seconds) * time.Second
+	if src, ok := p.sourceOf(p.track).(music.Scrobbler); ok {
+		go src.Scrobble(t, elapsed)
+	}
+	if p.OnScrobble != nil {
+		started := p.startedAt
+		if started.IsZero() {
+			started = p.now().Add(-elapsed)
+		}
+		p.OnScrobble(t, started, elapsed)
 	}
 }
 
@@ -691,6 +735,7 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 	p.lyrics, p.lyricsLoaded = nil, false
 	p.pending = from
 	p.recorded = ""
+	p.startedAt = time.Time{}
 	p.announce(&t, nil)
 	p.refill()
 

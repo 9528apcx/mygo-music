@@ -169,6 +169,7 @@ type app struct {
 	checkingAppUpdate bool
 	upstreamStatus    [2]string
 	checkingUpstream  bool
+	lastfm            lastfmState
 
 	restored     bool   // playback picked up where it was left
 	savedSession string // the session as last kept
@@ -364,6 +365,9 @@ func Run() error {
 			a.keepSession()
 			a.syncCaptions()
 		}
+		a.initLastFM()
+		a.pl.OnPlay = a.lastfmNowPlaying
+		a.pl.OnScrobble = a.lastfmScrobble
 		a.volume = a.settings.Volume
 		a.pl.SetVolume(a.volume)
 		winOpts := mygo.WindowOptions{
@@ -429,6 +433,10 @@ func Run() error {
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
+		if a.pl != nil {
+			a.pl.FlushScrobble()
+		}
+		a.cancelLastFMAuth()
 		a.settings.Volume = a.volume
 		a.settings.save()
 		a.saveSession()

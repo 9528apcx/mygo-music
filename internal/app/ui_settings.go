@@ -440,6 +440,10 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 		})
 	})
 
+	add("lastfm", T("Last.fm"), iconRadio, func(row settingsRow, block settingsBlock) {
+		a.lastfmSettings(c, row, block, p)
+	})
+
 	add("cache", T("Cache"), iconDatabase, func(row settingsRow, block settingsBlock) {
 		row(T("Song Cache"), Tf("Songs from elsewhere are kept here to play again at once, without the network. %s", a.cacheUsage()), func() {
 			labels := make([]string, len(cacheLimits))
