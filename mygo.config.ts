@@ -17,7 +17,7 @@ export default ({ command }: { command: string }) => process.env.MYGO_CUSTOM_VER
   name: "MyGo Music",
   identifier: "dev.egoist.music",
   slug: "mygo-music",
-  version: "0.1.25",
+  version: "0.1.26",
   out: "build",
   urlSchemes: [command === "dev" ? "mygo-music-dev" : "mygo-music"],
   updates: {
