@@ -119,3 +119,50 @@ func TestReleaseFeedArtistCreditOpensArtist(t *testing.T) {
 		t.Fatalf("clicked artist credit opened %+v", a.route)
 	}
 }
+
+// Grouped single or album release rows also expose a context menu.
+func TestReleaseFeedAlbumRowContextMenu(t *testing.T) {
+	a, ch, asked := browseApp()
+	fake(a).browse = func(page string) (*music.Browse, error) {
+		asked <- page
+		return &music.Browse{Releases: &music.ReleaseFeed{Items: []music.Release{
+			{
+				Kind: "Single",
+				Album: &music.Album{
+					ID:   "99",
+					Name: "THE SESSIONIST",
+					Artists: []music.Artist{
+						{ID: "6", Name: "Bongani Sessionist"},
+					},
+				},
+			},
+		}}}, nil
+	}
+	var copied string
+	prevCopy := copyText
+	copyText = func(text string) error { copied = text; return nil }
+	defer func() { copyText = prevCopy }()
+
+	a.open(route{page: pageBrowse, id: "new-music"})
+	wait(t, asked, "the first page")
+	runPost(t, ch)
+	tt := ui.NewTester(a.view, 1200, 720)
+	if err := tt.RightClick("THE SESSIONIST"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("Copy Album and Artists"); err != nil {
+		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
+	}
+	if copied != "THE SESSIONIST - Bongani Sessionist" {
+		t.Fatalf("copied %q", copied)
+	}
+	if err := tt.RightClick("THE SESSIONIST"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("Go to Album: THE SESSIONIST"); err != nil {
+		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
+	}
+	if a.route.page != pageAlbum || a.route.id != "99" {
+		t.Fatalf("menu opened %+v", a.route)
+	}
+}

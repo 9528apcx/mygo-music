@@ -94,6 +94,7 @@ var zhCN = map[string]string{
 	"Copy Link":              "复制链接",
 	"Copy Title":             "复制歌名",
 	"Copy Album Name":        "复制专辑名",
+	"Copy Album and Artists": "复制专辑名和歌手",
 	"Copy Artist Name":       "复制歌手名",
 	"Copy Title and Artists": "复制歌名和歌手",
 	"Couldn't add it to the playlist. Try again later.":      "添加失败，请稍后再试",

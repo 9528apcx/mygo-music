@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -109,7 +110,7 @@ func (a *app) releaseFeed(c *ui.Context, lib *library, d *browseData) {
 					a.browseHeader(c, d.page)
 				})
 			case i <= len(feed.Items):
-				a.releaseRow(c, feed.Items[i-1])
+				a.releaseRow(c, lib, feed.Items[i-1])
 			default:
 				ui.Column(c).Padding(12).Gap(8).AlignItems(ui.Start).Children(func() {
 					switch {
@@ -144,7 +145,7 @@ func (a *app) releaseFeed(c *ui.Context, lib *library, d *browseData) {
 	})
 }
 
-func (a *app) releaseRow(c *ui.Context, release music.Release) {
+func (a *app) releaseRow(c *ui.Context, lib *library, release music.Release) {
 	p := a.pal
 	var name, cover string
 	var artists []music.Artist
@@ -164,11 +165,15 @@ func (a *app) releaseRow(c *ui.Context, release music.Release) {
 	if row.Hovered() {
 		row.Background(p.hover)
 	}
-	if track := release.Track; track != nil {
+	switch {
+	case release.Track != nil:
+		track := release.Track
 		row.ContextMenu(a.songItems(track, ""))
 		if track.Unavailable {
 			row.Opacity(0.52)
 		}
+	case release.Album != nil:
+		row.ContextMenu(a.albumItems(lib, release.Album))
 	}
 	row.Children(func() {
 		a.cover(c, cover, 96, 44, 7)
@@ -198,6 +203,49 @@ func (a *app) releaseRow(c *ui.Context, release music.Release) {
 			a.open(route{page: pageAlbum, id: release.Album.ID})
 		} else if track := release.Track; track != nil && !track.Unavailable {
 			a.pl.PlayTrack([]music.Track{*track}, 0)
+		}
+	}
+}
+
+func albumArtistNames(al *music.Album) string {
+	names := make([]string, 0, len(al.Artists))
+	for _, ar := range al.Artists {
+		if ar.Name != "" {
+			names = append(names, ar.Name)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+// albumItems builds the context menu for an album or grouped single release row.
+func (a *app) albumItems(lib *library, al *music.Album) func(m *ui.Menu) {
+	return func(m *ui.Menu) {
+		if m.Item(T("Copy Album Name")).Chosen() {
+			copyText(al.Name)
+		}
+		if names := albumArtistNames(al); names != "" && m.Item(T("Copy Album and Artists")).Chosen() {
+			copyText(al.Name + " - " + names)
+		}
+		if writer := noteWriter(lib); writer != nil && al.ID != "" && !strings.HasPrefix(al.ID, "show:") {
+			m.Separator()
+			if m.Item(T("Share to Music Notes")).Chosen() {
+				a.openMusicNote(lib, writer, "album", al.ID, al.Name)
+			}
+		}
+		linked := al.ID != "" && lib.can("album")
+		for _, ar := range al.Artists {
+			linked = linked || ar.ID != "" && lib.can("artist")
+		}
+		if linked {
+			m.Separator()
+		}
+		for _, ar := range al.Artists {
+			if ar.ID != "" && lib.can("artist") && m.Item(Tf("Go to Artist: %s", ar.Name)).Chosen() {
+				a.openArtist(lib.id, ar.ID)
+			}
+		}
+		if al.ID != "" && lib.can("album") && m.Item(Tf("Go to Album: %s", al.Name)).Chosen() {
+			a.openPage(route{page: pageAlbum, src: lib.id, id: al.ID})
 		}
 	}
 }
