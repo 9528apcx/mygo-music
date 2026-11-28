@@ -1080,3 +1080,49 @@ func (s *testNoteSharer) ShareNote(kind, id, text string) error {
 	s.sent <- [3]string{kind, id, text}
 	return nil
 }
+
+// Returning from an album opened out of Saved Albums restores where the list was scrolled.
+func TestSavedAlbumsBackRestoresScroll(t *testing.T) {
+	a := newTestApp()
+	ch := make(chan func(), 32)
+	a.postFn = func(fn func()) { ch <- fn }
+	a.library.caps["savedAlbums"] = true
+	a.library.caps["album"] = true
+	albums := make([]music.Album, 40)
+	for i := range albums {
+		albums[i] = music.Album{
+			ID:   fmt.Sprintf("al-%d", i+1),
+			Name: fmt.Sprintf("Saved Album %02d", i+1),
+		}
+	}
+	a.library.savedAlbums = albums
+	a.library.savedAlbumsPaged.loaded = true
+	a.library.albums = map[string]*albumData{
+		"al-25": {album: &music.AlbumPage{Album: albums[24]}},
+	}
+
+	a.open(route{page: pageSavedAlbums})
+	tt := ui.NewTester(a.view, 1180, 700)
+	tt.Frame()
+	tt.Scroll(600, 400, 0, 500)
+	tt.Frame()
+	before := a.pageScroll.Y
+	if before < 200 {
+		t.Fatalf("saved albums did not scroll: Y=%v", before)
+	}
+
+	a.open(route{page: pageAlbum, id: "al-25"})
+	tt.Frame()
+	if a.route.page != pageAlbum || a.pageScroll.Y != 0 {
+		t.Fatalf("opened album on %+v with Y=%v, want top", a.route, a.pageScroll.Y)
+	}
+
+	a.back()
+	tt.Frame()
+	if a.route.page != pageSavedAlbums {
+		t.Fatalf("back went to %+v, want savedAlbums", a.route)
+	}
+	if a.pageScroll.Y != before {
+		t.Fatalf("saved albums scroll restored to %v, want %v", a.pageScroll.Y, before)
+	}
+}

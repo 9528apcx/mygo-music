@@ -107,9 +107,11 @@ type app struct {
 	trackList ui.ListState
 	// Where the page and the sidebar are scrolled, kept while Now Playing
 	// covers them, unbuilt.
-	pageScroll ui.ScrollState
-	navScroll  ui.ScrollState
-	scrolled   route // the page trackList and pageScroll are of
+	pageScroll    ui.ScrollState
+	navScroll     ui.ScrollState
+	scrolled      route                    // the page trackList and pageScroll are of
+	scrolls       map[route]ui.ScrollState // last pageScroll per visited route, restored on Back/Forward
+	restoreScroll bool
 
 	mineCollapsed, savedCollapsed bool
 

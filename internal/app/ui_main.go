@@ -115,6 +115,14 @@ func (a *app) shortcuts(c *ui.Context) {
 	}
 }
 
+// saveScroll remembers the current page's scroll offset for Back/Forward navigation.
+func (a *app) saveScroll() {
+	if a.scrolls == nil {
+		a.scrolls = map[route]ui.ScrollState{}
+	}
+	a.scrolls[a.scrolled] = ui.ScrollState{X: a.pageScroll.X, Y: a.pageScroll.Y}
+}
+
 // open opens a page, remembering the one before for the back button, and
 // closes Now Playing over it, though it is the page open. A page of another
 // source makes that source the active one.
@@ -126,6 +134,8 @@ func (a *app) open(r route) {
 	if r == a.route {
 		return
 	}
+	a.saveScroll()
+	a.restoreScroll = false
 	a.history, a.forward = append(a.history, a.route), nil
 	a.show(r)
 }
@@ -206,6 +216,8 @@ func (a *app) back() {
 	if len(a.history) == 0 {
 		return
 	}
+	a.saveScroll()
+	a.restoreScroll = true
 	a.forward = append(a.forward, a.route)
 	r := a.history[len(a.history)-1]
 	a.history = a.history[:len(a.history)-1]
@@ -218,6 +230,8 @@ func (a *app) goForward() {
 	if len(a.forward) == 0 {
 		return
 	}
+	a.saveScroll()
+	a.restoreScroll = true
 	a.history = append(a.history, a.route)
 	r := a.forward[len(a.forward)-1]
 	a.forward = a.forward[:len(a.forward)-1]
@@ -393,10 +407,18 @@ func (a *app) pageTop(c *ui.Context) {
 }
 
 func (a *app) content(c *ui.Context) {
-	// A new page starts at its top. Not as it is opened: a control in a
-	// list, as a page's tabs in its header, opens it as the list builds.
+	// A new page starts at its top; Back/Forward restores where the listener
+	// left it. Not as it is opened: a control in a list, as a page's tabs in
+	// its header, opens it as the list builds.
 	if a.scrolled != a.route {
-		a.trackList, a.pageScroll, a.scrolled = ui.ListState{}, ui.ScrollState{}, a.route
+		a.trackList = ui.ListState{}
+		if a.restoreScroll {
+			a.pageScroll = a.scrolls[a.route]
+			a.restoreScroll = false
+		} else {
+			a.pageScroll = ui.ScrollState{}
+		}
+		a.scrolled = a.route
 	}
 	// Pages mark where their content is, as they scroll.
 	a.underTop, a.underBottom = false, false
