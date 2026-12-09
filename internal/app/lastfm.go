@@ -384,22 +384,43 @@ func (a *app) lastfmSettings(row settingsRow, block settingsBlock, p palette) {
 		})
 	})
 
+	hideKey := ui.NewSignal(true)
+	hideSecret := ui.NewSignal(true)
+	secretField := func(key, label string, buf *ui.Signal[string], hidden *ui.Signal[bool]) {
+		ui.Column().Style(style.Gap(4)).Children(func() {
+			ui.Text(label).Style(style.FontSize(12.5), style.FontWeight(500))
+			ui.Row().Style(style.Align(style.Center), style.Gap(6), style.AlignSelf(style.Start), style.MaxWidth(style.Percent(100))).Children(func() {
+				ui.TextInput(buf).Password(hidden).OnSubmit(a.commitLastFMInputs).
+					Key(key).Label(label).
+					Style(style.Width(340), style.Shrink(1), style.MinWidth(0), style.FontSize(13)).
+					OnFocusLeave(a.commitLastFMInputs)
+				toggleLabel := func() string {
+					if hidden.Get() {
+						return Tf("Show %s", label)
+					}
+					return Tf("Hide %s", label)
+				}
+				iconButtonDyn(
+					func() *ui.SVG {
+						if hidden.Get() {
+							return iconEyeOff
+						}
+						return iconEye
+					},
+					15,
+					func() style.Color { return p.muted },
+					toggleLabel,
+				).Key(key + "-toggle").Tooltip(toggleLabel).OnClick(func() {
+					hidden.Set(!hidden.Peek())
+				})
+			})
+		})
+	}
+
 	block(T("API Key")+" "+T("Shared Secret")+" Last.fm", func() {
 		ui.Column().Style(style.Padding(12, 16), style.Gap(12)).Children(func() {
-			ui.Column().Style(style.Gap(4)).Children(func() {
-				ui.Text(T("API Key")).Style(style.FontSize(12.5), style.FontWeight(500))
-				ui.TextInput(a.lastfm.apiKeyBuf).OnSubmit(a.commitLastFMInputs).
-					Key("lastfm-api-key").Label(T("API Key")).
-					Style(style.AlignSelf(style.Start), style.Width(340), style.MaxWidth(style.Percent(100)), style.FontSize(13)).
-					OnFocusLeave(a.commitLastFMInputs)
-			})
-			ui.Column().Style(style.Gap(4)).Children(func() {
-				ui.Text(T("Shared Secret")).Style(style.FontSize(12.5), style.FontWeight(500))
-				ui.TextInput(a.lastfm.secretBuf).OnSubmit(a.commitLastFMInputs).
-					Key("lastfm-secret").Label(T("Shared Secret")).
-					Style(style.AlignSelf(style.Start), style.Width(340), style.MaxWidth(style.Percent(100)), style.FontSize(13)).
-					OnFocusLeave(a.commitLastFMInputs)
-			})
+			secretField("lastfm-api-key", T("API Key"), a.lastfm.apiKeyBuf, hideKey)
+			secretField("lastfm-secret", T("Shared Secret"), a.lastfm.secretBuf, hideSecret)
 			ui.Text(T("Credentials are stored locally in settings.json and never committed. Podcasts are excluded from scrobbling.")).
 				Style(style.FontSize(11.5), style.TextColor(p.muted), style.LineHeight(1.4))
 		})

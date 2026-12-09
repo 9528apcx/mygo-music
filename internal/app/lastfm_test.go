@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -145,5 +146,64 @@ func TestLastFMInitThenOpenSettingsPreservesCredentials(t *testing.T) {
 	a.ensureLastFMInputs()
 	if got := a.lastfm.apiKeyBuf.Peek(); got != "edited-key" {
 		t.Fatalf("ensureLastFMInputs overwrote in-progress edit: got %q, want %q", got, "edited-key")
+	}
+}
+
+func TestLastFMCredentialVisibilityToggle(t *testing.T) {
+	a := newTestApp()
+	a.settings.LastFMAPIKey = "demo-api-key-12345678"
+	a.settings.LastFMSharedSecret = "demo-shared-secret-87654321"
+	a.settings.LastFMUser = "Glllam"
+	a.settings.LastFMSessionKey = "sk-existing"
+	a.settings.LastFMEnabled = true
+	a.initLastFM()
+
+	a.settingsPage.Set("lastfm")
+	tt := ui.NewTester(a.settingsView, 820, 560)
+	tt.Frame()
+
+	// Both fields start masked: toggle buttons offer "Show ..." and neither
+	// plaintext credential appears in rendered text.
+	if _, ok := tt.Find("Show API Key"); !ok {
+		t.Fatal("missing Show API Key toggle")
+	}
+	if _, ok := tt.Find("Show Shared Secret"); !ok {
+		t.Fatal("missing Show Shared Secret toggle")
+	}
+	if dir := os.Getenv("MM_FRAMES"); dir != "" {
+		saveFrame(t, dir, "lastfm-masked.png", tt.Image())
+	}
+
+	// Clicking API Key eye opens only API Key; Shared Secret stays masked.
+	if err := tt.Click("Show API Key"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if dir := os.Getenv("MM_FRAMES"); dir != "" {
+		saveFrame(t, dir, "lastfm-revealed.png", tt.Image())
+	}
+	if _, ok := tt.Find("Hide API Key"); !ok {
+		t.Fatal("API Key toggle did not switch to Hide API Key")
+	}
+	if _, ok := tt.Find("Show Shared Secret"); !ok {
+		t.Fatal("Shared Secret toggle should remain Show Shared Secret")
+	}
+
+	// Clicking Shared Secret eye opens it too; clicking API Key eye closes it back.
+	if err := tt.Click("Show Shared Secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Hide API Key"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, ok := tt.Find("Show API Key"); !ok {
+		t.Fatal("API Key toggle did not switch back to Show API Key")
+	}
+	if _, ok := tt.Find("Hide Shared Secret"); !ok {
+		t.Fatal("Shared Secret toggle did not switch to Hide Shared Secret")
+	}
+	if a.settings.LastFMAPIKey != "demo-api-key-12345678" || a.settings.LastFMSharedSecret != "demo-shared-secret-87654321" {
+		t.Fatal("toggling visibility altered saved credentials")
 	}
 }

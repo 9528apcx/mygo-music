@@ -19,6 +19,7 @@ var zhCN = map[string]string{
 	"Last.fm sign-in failed: %s":                                      "Last.fm 授权失败：%s",
 	"API Key":                                                         "API Key",
 	"Shared Secret":                                                   "Shared Secret",
+	"Show %s":                                                         "显示 %s",
 	"Credentials are stored locally in settings.json and never committed. Podcasts are excluded from scrobbling.": "密钥仅保存在本机 settings.json 中；播客节目不会上报到 Last.fm。",
 	"Check for Plugin Updates":                                           "检查插件更新",
 	"No stable version of the custom player has been published yet":      "定制版播放器尚未发布正式版本",
