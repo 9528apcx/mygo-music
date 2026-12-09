@@ -1,12 +1,12 @@
 package player
 
 import (
+	"context"
 	"errors"
 	"math"
 	"math/rand/v2"
 	"os"
 	"slices"
-	"context"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -76,18 +76,20 @@ type Player struct {
 	feeding  bool // the feed is asked
 	awaiting bool // at the queue's end, for what the feed gives
 
-	track   *music.Track
-	out     *audio.Player
-	stream  stream
-	watch   *watched // stream, as out plays it
-	info    *music.Stream // what the current track streams
-	fade    fader
-	gain    float64 // the current track's normalizing gain
-	loading bool
-	playing    bool         // what the listener wants: false while paused
-	err        string
-	gen        int          // counts loads, to drop the results of stale ones
-	alignCancel context.CancelFunc // cancels the active lyric analysis and model process
+	track        *music.Track
+	out          *audio.Player
+	stream       stream
+	watch        *watched      // stream, as out plays it
+	info         *music.Stream // what the current track streams
+	fade         fader
+	gain         float64 // the current track's normalizing gain
+	loading      bool
+	playing      bool // what the listener wants: false while paused
+	err          string
+	gen          int                // counts loads, to drop the results of stale ones
+	vocalActive  bool               // explicitly requested for this track
+	sourceLyrics []lyrics.Line      // original timing used to identify cached results
+	alignCancel  context.CancelFunc // cancels the active lyric analysis and model process
 
 	lyrics       []lyrics.Line
 	lyricsLoaded bool
@@ -791,6 +793,7 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 	p.track = &t
 	p.loading, p.playing, p.err = true, play, ""
 	p.awaiting = false
+	p.sourceLyrics = nil
 	p.lyrics, p.lyricsLoaded = nil, false
 	p.pending = from
 	p.recorded = ""
@@ -889,6 +892,7 @@ func (p *Player) loadLyrics(gen int, src music.Source, t music.Track) {
 		p.post(func() {
 			if gen == p.gen {
 				p.lyrics = lines
+				p.sourceLyrics = lines
 				p.lyricsLoaded = true
 				p.stateChanged()
 				p.upgradeLyrics(gen, t, lines)

@@ -12,10 +12,6 @@ import subprocess
 import sys
 import tempfile
 
-import numpy as np
-import onnxruntime as ort
-from uroman import Uroman
-
 # IDs from the pinned MMS-300m forced-aligner vocabulary.
 VOCAB = {c: i for i, c in enumerate("aienoutsrmlkdghybpwcvjzf'qx", 4)}
 RATE = 16000
@@ -117,10 +113,6 @@ def acoustic_starts(times, clip, lo):
 def run():
     req = json.load(sys.stdin)
     model, audio, cache = map(Path, sys.argv[1:4])
-    opts = ort.SessionOptions()
-    opts.intra_op_num_threads = min(4, os.cpu_count() or 1)
-    opts.inter_op_num_threads = 1
-
     rows = req["lines"]
     key = hashlib.sha256(json.dumps(rows).encode() + sys.argv[4].encode())
     with audio.open("rb") as f:
@@ -136,6 +128,20 @@ def run():
             print(json.dumps(result), flush=True)
         return
 
+    if sys.argv[6] != "analyze":
+        return
+
+    global np
+    import numpy as np
+    import onnxruntime as ort
+    from uroman import Uroman
+
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = 1
+    opts.inter_op_num_threads = 1
+    opts.enable_cpu_mem_arena = False
+    opts.enable_mem_pattern = False
+    opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
     opts.log_severity_level = 3
     session = None
     english_path = model.with_name("english.onnx")

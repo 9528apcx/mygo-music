@@ -31,8 +31,11 @@ func (p *Player) upgradeLyrics(gen int, t music.Track, base []lyrics.Line) {
 				lyrics.MergeTranslations(ttmlLines, snapshot)
 				p.post(func() {
 					if gen == p.gen {
+						requested := p.vocalActive
 						p.CancelLyricAlignment()
+						p.vocalActive = requested
 						p.lyrics = ttmlLines
+						p.sourceLyrics = ttmlLines
 						p.maybeAlignLyrics(gen)
 						p.stateChanged()
 					}
@@ -53,11 +56,32 @@ func (p *Player) upgradeLyrics(gen int, t music.Track, base []lyrics.Line) {
 
 // CancelLyricAlignment stops the active decoder and inference worker on track change or exit.
 func (p *Player) CancelLyricAlignment() {
+	p.vocalActive = false
 	if p.alignCancel != nil {
 		p.alignCancel()
 		p.alignCancel = nil
 	}
 }
+
+// AnalyzeVocals starts model inference only for the current song, on explicit request.
+func (p *Player) AnalyzeVocals() {
+	if !p.CanAnalyzeVocals() || p.vocalActive {
+		return
+	}
+	p.CancelLyricAlignment()
+	p.vocalActive = true
+	p.maybeAlignLyrics(p.gen)
+	if p.alignCancel == nil {
+		p.vocalActive = false
+	}
+	p.stateChanged()
+}
+
+func (p *Player) CanAnalyzeVocals() bool {
+	return p.AlignLyrics && p.stream != nil && p.track != nil && p.track.ShowID == "" && len(p.sourceLyrics) > 0
+}
+
+func (p *Player) AnalyzingVocals() bool { return p.vocalActive }
 
 func (p *Player) maybeAlignLyrics(gen int) {
 	if !p.AlignLyrics || gen != p.gen || p.alignCancel != nil || !p.lyricsLoaded || len(p.lyrics) == 0 || p.stream == nil || p.track == nil || p.track.ShowID != "" {
@@ -69,12 +93,21 @@ func (p *Player) maybeAlignLyrics(gen int) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	p.alignCancel = cancel
-	base := slices.Clone(p.lyrics)
+	base := p.sourceLyrics
+	analyze := p.vocalActive
 	duration := p.track.Duration
 	focus := p.Position()
 	cache := p.LyricCacheDir
 	go func() {
 		defer dl.release()
+		if analyze {
+			defer p.post(func() {
+				if gen == p.gen && ctx.Err() == nil {
+					p.vocalActive = false
+					p.stateChanged()
+				}
+			})
+		}
 		if !lyrics.HasTimedWords(base) {
 			a, err := openShared(dl, duration)
 			if err == nil {
@@ -93,12 +126,18 @@ func (p *Player) maybeAlignLyrics(gen int) {
 		if cache == "" || ctx.Err() != nil {
 			return
 		}
+		if !analyze {
+			matches, _ := filepath.Glob(filepath.Join(cache, "ctc-*.json"))
+			if len(matches) == 0 {
+				return
+			}
+		}
 		root, err := os.UserCacheDir()
 		if err != nil {
 			return
 		}
 		model := filepath.Join(root, "MyGo Music Custom", "vocal-align", "model.onnx")
-		if _, err := os.Stat(model); err != nil {
+		if _, err := os.Stat(model); analyze && err != nil {
 			return
 		}
 		dl.waitFor(1 << 62)
@@ -110,7 +149,7 @@ func (p *Player) maybeAlignLyrics(gen int) {
 			return
 		}
 		defer release()
-		runVocalAlignment(ctx, model, path, cache, base, focus, func(row vocalRow) {
+		runVocalAlignment(ctx, model, path, cache, base, focus, analyze, func(row vocalRow) {
 			p.post(func() {
 				if gen != p.gen || ctx.Err() != nil {
 					return

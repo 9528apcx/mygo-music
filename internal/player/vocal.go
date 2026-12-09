@@ -8,10 +8,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -24,6 +22,9 @@ import (
 
 //go:embed vocal_align.py
 var vocalWorker string
+
+// Retain the existing recording+lyrics cache namespace while changing scheduling.
+const vocalCacheVersion = "eb5c31f4f622f984841bf6850380bdc471d0b58374f634544bb93207cf5b736b"
 
 type vocalRow struct {
 	Index int        `json:"index"`
@@ -62,7 +63,7 @@ func vocalAudioPath(dl *download) (string, func(), error) {
 	return f.Name(), remove, nil
 }
 
-func runVocalAlignment(ctx context.Context, model, path, cache string, lines []lyrics.Line, focus time.Duration, publish func(vocalRow)) {
+func runVocalAlignment(ctx context.Context, model, path, cache string, lines []lyrics.Line, focus time.Duration, analyze bool, publish func(vocalRow)) {
 	python := "python3"
 	if runtime.GOOS == "windows" {
 		python = "pythonw.exe"
@@ -71,9 +72,13 @@ func runVocalAlignment(ctx context.Context, model, path, cache string, lines []l
 	if err != nil {
 		return
 	}
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		return
+	mode, ffmpeg := "cached", ""
+	if analyze {
+		mode = "analyze"
+		ffmpeg, err = exec.LookPath("ffmpeg")
+		if err != nil {
+			return
+		}
 	}
 	rows := slices.Clone(lines)
 	for i := range rows {
@@ -85,7 +90,7 @@ func runVocalAlignment(ctx context.Context, model, path, cache string, lines []l
 	if err != nil {
 		return
 	}
-	cmd := exec.CommandContext(ctx, interpreter, "-I", "-X", "utf8", "-c", vocalWorker, model, path, cache, fmt.Sprintf("%x", sha256.Sum256([]byte(vocalWorker))), ffmpeg)
+	cmd := exec.CommandContext(ctx, interpreter, "-I", "-X", "utf8", "-c", vocalWorker, model, path, cache, vocalCacheVersion, ffmpeg, mode)
 	cmd.Stdin = bytes.NewReader(request)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
