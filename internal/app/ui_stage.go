@@ -23,7 +23,7 @@ import (
 // last says it ends its line.
 type wordShape struct {
 	x, y, rotate, scale, drift float32
-	width, margin              float32
+	margin                     float32
 	last                       bool
 }
 
@@ -71,7 +71,6 @@ func stageShapes(l *lyrics.Line, f float32) []wordShape {
 			rotate: (lineRandom(ws, 3) - 0.5) * 10,
 			scale:  1.1 + lineRandom(ws, 4)*0.2,
 			drift:  (lineRandom(ws, 5) - 0.5) * 10,
-			width:  widths[i],
 		}
 	}
 	spaceWords(l.Words, shapes, widths, f*0.08)
@@ -431,15 +430,14 @@ func (a *app) stageLine(idx int, l *lyrics.Line, posFn func() time.Duration, f, 
 }
 
 type wordVisual struct {
-	x, y, scale, rotate, opacity, blur, glow, sweep float32
-	color                                           style.Color
+	x, y, scale, rotate, opacity, blur, glow float32
+	color                                    style.Color
 }
 
 func evalStageWord(word lyrics.Word, s wordShape, pos time.Duration) wordVisual {
 	end := max(word.End, word.Start+120*time.Millisecond)
 	since := float32((pos - word.Start).Seconds())
 	after := float32((pos - end).Seconds())
-	singing := float32(max(0.08, (end - word.Start).Seconds()))
 
 	// Waiting: small, off to the side, turned and unseen.
 	x := s.x + float32(math.Sin(float64(s.y)))*100
@@ -447,22 +445,15 @@ func evalStageWord(word lyrics.Word, s wordShape, pos time.Duration) wordVisual 
 	scale, rotate, opacity, blur := float32(0.5), s.rotate+20, float32(0), float32(6)
 	color := white.Alpha(0.42)
 	glow := float32(0)
-	sweep := float32(-1)
-	if since > 0 {
-		// Sung: snapping into place right on beat and sweeping with light across [Start, End].
+	if since >= 0 {
+		// Sung: snapping into place right on beat with the whole glyph lit.
 		e := springStep(since * 1.35)
 		x, y = lerp(x, s.x, e), lerp(y, s.y, e)
 		scale, rotate = lerp(0.5, s.scale*1.4, e), lerp(s.rotate+20, s.rotate, e)
-		opacity = clamp01(since / 0.045)
+		opacity = 1
 		blur = 6 * (1 - clamp01(since/0.075))
-		prog := clamp01(since / singing)
-		if s.width > 0 && after <= 0 {
-			color = white.Alpha(0.42)
-			sweep = prog
-		} else {
-			color = white.Alpha(lerp(0.5, 1, prog))
-		}
-		glow = clamp01(since / max(0.06, 0.22*singing))
+		color = white
+		glow = 1
 	}
 	if after > 0 {
 		// Past: back to its size, a little dimmer, drifting as it rests.
@@ -472,13 +463,12 @@ func evalStageWord(word lyrics.Word, s wordShape, pos time.Duration) wordVisual 
 		rotate = s.rotate + s.drift*clamp01(after/5)
 		color = white.Alpha(lerp(1, 0.55, easeOutCubic(after/0.75)))
 		glow = 1 - clamp01(after/0.85)
-		sweep = -1
 	}
-	return wordVisual{x, y, scale, rotate, opacity, blur, glow, sweep, color}
+	return wordVisual{x, y, scale, rotate, opacity, blur, glow, color}
 }
 
 // stageWord shows a word as it is at pos: waiting to be sung, being sung
-// with a left-to-right karaoke light sweep locked to [Start, End], or sung.
+// with its full glow, or resting after the note.
 func (a *app) stageWord(key any, word lyrics.Word, s wordShape, posFn func() time.Duration, f float32, accent func() style.Color) {
 	vis := ui.NewMemo(func() wordVisual {
 		return evalStageWord(word, s, posFn())
@@ -504,19 +494,6 @@ func (a *app) stageWord(key any, word lyrics.Word, s wordShape, posFn func() tim
 			style.TextColor(func() style.Color { return vis.Get().color }),
 			style.Blur(blurFn),
 		)
-		ui.Show(func() bool { return s.width > 0 && vis.Get().sweep > 0 }, func() {
-			ui.Box().Key("sweep").Style(
-				style.Position(style.Absolute), style.Top(0), style.Left(0), style.Bottom(0),
-				style.Width(func() style.Length { return style.Length(s.width * max(0, vis.Get().sweep)) }),
-				style.Overflow(style.Clip),
-			).PassThrough(true).Children(func() {
-				ui.Text(word.Text).Key("lit").Style(
-					style.FontSize(f), style.FontWeight(800), style.NoWrap(true),
-					style.TextColor(white),
-					style.Blur(blurFn),
-				)
-			})
-		})
 		ui.Show(func() bool { return vis.Get().glow > 0.01 }, func() {
 			// The glow: the word again, in light, blurred around it.
 			ui.Text(word.Text).Key("glow").Style(

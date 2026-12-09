@@ -1033,18 +1033,20 @@ func (a *app) lyricsPane(tr *music.Track) {
 	}
 	q := a.quietShown(tr, linesFn)
 
-	mode := ui.NewMemo(func() int {
+	type paneState struct{ mode, revision int }
+	state := ui.NewMemo(func() paneState {
 		lines, loaded := linesFn()
 		if len(lines) > 0 {
-			return 2
+			return paneState{2, a.ps.lyricsRev.Get()}
 		}
 		if loaded {
-			return 1
+			return paneState{mode: 1}
 		}
-		return 0
+		return paneState{}
 	})
 
-	ui.DynamicOn(mode.Get, func(m int) {
+	ui.DynamicOn(state.Get, func(state paneState) {
+		m := state.mode
 		if m < 2 {
 			col := ui.Column().Style(style.Grow(1))
 			if m == 1 {
@@ -1060,6 +1062,7 @@ func (a *app) lyricsPane(tr *music.Track) {
 			})
 			return
 		}
+		a.lyricAt = -2
 		if key := tr.Source + "\x00" + tr.ID; a.lyricTrack != key {
 			a.lyricTrack, a.lyricAt = key, -2
 			a.lyricScroll.ScrollTo(0, 0)

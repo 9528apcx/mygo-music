@@ -214,3 +214,17 @@ func TestPropertyAcousticVocalAlignmentSnapsToVocalBursts(t *testing.T) {
 		}
 	}
 }
+
+// The row and the first word follow the voice on either side of a manual marker.
+func TestLineFollowsVocalAttack(t *testing.T) {
+	env := VocalEnvelope{FrameDur: 10 * time.Millisecond, Energy: make([]float32, 300), Onset: make([]float32, 300)}
+	for i := 100; i < 170; i++ {
+		env.Energy[i] = 1
+	}
+	for _, stamp := range []string{"00:00.80", "00:01.30"} {
+		line := AlignLines(Build("["+stamp+"]la", ""), env)[0]
+		if !line.Timed || line.At != line.Words[0].Start || line.At < 980*time.Millisecond || line.At > time.Second {
+			t.Fatalf("marker %s: %+v", stamp, line)
+		}
+	}
+}

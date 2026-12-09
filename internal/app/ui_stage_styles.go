@@ -259,7 +259,6 @@ func (a *app) partitaLine(idx int, l *lyrics.Line, posFn func() time.Duration, f
 					rotate: (lineRandom(ws, 3) - 0.5) * 6,
 					scale:  row.scale,
 					drift:  (lineRandom(ws, 8) - 0.5) * 20,
-					width:  widths[i],
 				}
 			}
 			spaceWords(words, shapes, widths, f*0.1)

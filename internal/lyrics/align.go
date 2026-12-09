@@ -205,6 +205,33 @@ func AlignLines(lines []Line, env VocalEnvelope) []Line {
 		return time.Duration(f) * env.FrameDur
 	}
 
+	// Find the start of a voiced run crossing a late line marker. Require
+	// preceding quiet and keep the search within this line's neighborhood.
+	for i := range out {
+		l := &out[i]
+		if l.Timed || IsCredit(l.Text) || len(l.Words) == 0 {
+			continue
+		}
+		at := frameOf(l.At)
+		lo := max(0, at-int(700*time.Millisecond/env.FrameDur))
+		if i > 0 {
+			prev := out[i-1]
+			bound := prev.At + (l.At-prev.At)/2
+			if prev.Timed {
+				bound = max(bound, prev.End)
+			}
+			lo = max(lo, frameOf(bound)+1)
+		}
+		threshold := float32(floorE + 0.14*dynRange)
+		f := at
+		for f > lo && env.Energy[f] >= threshold {
+			f--
+		}
+		if at-f >= 2 && f > lo && f >= 3 && env.Energy[f-1] < threshold && env.Energy[f-2] < threshold {
+			l.At = timeOf(f + 1)
+		}
+	}
+
 	for i := range out {
 		l := &out[i]
 		if l.Timed || IsCredit(l.Text) || len(l.Words) == 0 {
@@ -272,7 +299,7 @@ func AlignLines(lines []Line, env VocalEnvelope) []Line {
 			ws[0].Start = timeOf(vStart)
 			ws[0].End = timeOf(vEnd)
 			l.Words = ws
-			l.At = min(l.At, ws[0].Start)
+			l.At = ws[0].Start
 			l.End = max(ws[0].End, l.At)
 			l.Timed = true
 			continue
@@ -280,7 +307,7 @@ func AlignLines(lines []Line, env VocalEnvelope) []Line {
 
 		aligned := viterbiAlignWords(l.Words, weights, pauses, totalWeight, vStart, vEnd, env, floorE, localMax, peakO)
 		l.Words = aligned
-		l.At = min(l.At, aligned[0].Start)
+		l.At = aligned[0].Start
 		l.End = max(aligned[len(aligned)-1].End, l.At)
 		l.Timed = true
 	}
@@ -343,8 +370,8 @@ func viterbiAlignWords(
 
 	for i := range m {
 		prior := max(1.0, slotPrior[i])
-		minDur := max(1, int(math.Floor(prior*0.42)))
-		maxDur := max(minDur+1, int(math.Ceil(prior*2.35)))
+		minDur := max(1, int(math.Floor(prior*0.20)))
+		maxDur := max(minDur+1, int(math.Ceil(prior*3.5)))
 		remWords := m - 1 - i
 
 		// Restrict candidate start kPrev around prior beam for O(M * span) speed.
@@ -376,7 +403,7 @@ func viterbiAlignWords(
 				score -= 0.45 * drift * drift
 				// Reward vocal onset attack at word start (for words after the first).
 				if i > 0 {
-					score += 0.95 * onsetScore[kPrev]
+					score += 2.8 * onsetScore[kPrev]
 				}
 				// Reward active vocal energy during the sung portion of this word.
 				sungFrames := max(1, int(math.Round(dur*weights[i]/(weights[i]+pauses[i]))))

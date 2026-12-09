@@ -21,7 +21,7 @@ func TestStageStyleMenu(t *testing.T) {
 	a.npPane.Set(paneStage)
 	a.pl.Seek(2 * time.Second)
 	tt.MoveTo(ui.Point{X: 600, Y: 400}) // the pointer in the window shows the bar the menu is in
-	tt.Advance(time.Second) // Now Playing slides into place
+	tt.Advance(time.Second)             // Now Playing slides into place
 	for _, c := range []struct{ item, want string }{{"Steps", "partita"}, {"Tilt", "tilt"}, {"Flow", ""}} {
 		if err := tt.Click("Stage Style"); err != nil {
 			t.Fatal(err)
@@ -45,7 +45,7 @@ func TestStageSparksMenu(t *testing.T) {
 	a.settings.StageStyle = "tilt"
 	bump(a.settingsRev)
 	tt.MoveTo(ui.Point{X: 600, Y: 400}) // the pointer in the window shows the bar the menu is in
-	tt.Advance(time.Second) // Now Playing slides into place
+	tt.Advance(time.Second)             // Now Playing slides into place
 	for _, want := range []bool{true, false} {
 		if err := tt.Click("Stage Style"); err != nil {
 			t.Fatal(err)
@@ -187,5 +187,20 @@ func TestTiltSplitsAtPunctuation(t *testing.T) {
 	}
 	if parts := splitParts(ws, units, 2); parts[0].to != 7 {
 		t.Errorf("split at %d, not after 星，", parts[0].to)
+	}
+}
+
+// A held word lights fully on its first visible frame.
+func TestStageGlowOnAttack(t *testing.T) {
+	w := lyrics.Word{Start: time.Second, End: 3 * time.Second}
+	for _, pos := range []time.Duration{w.Start - time.Millisecond, w.Start, w.End} {
+		v := evalStageWord(w, wordShape{}, pos)
+		want := float32(1)
+		if pos < w.Start {
+			want = 0
+		}
+		if v.glow != want || v.opacity != want {
+			t.Fatalf("at %s: %+v", pos, v)
+		}
 	}
 }
