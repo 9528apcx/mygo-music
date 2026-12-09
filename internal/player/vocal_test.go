@@ -1,15 +1,11 @@
 package player
 
 import (
-	"crypto/sha256"
-	"fmt"
-	"mygo-music/internal/lyrics"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
+
+	"mygo-music/internal/lyrics"
+	"mygo-music/internal/music"
 )
 
 // A new row can refine a native timestamp without mutating the source or changing neighboring rows.
@@ -26,35 +22,92 @@ func TestVocalRowRefinesNativeTimes(t *testing.T) {
 	}
 }
 
-// Normal playback reads hits and misses without importing model packages or starting inference.
+// A repeat play restores calibrated timing without opening the recording, even without Python.
 func TestCachedVocalLookupNeedsNoModels(t *testing.T) {
-	python, err := exec.LookPath("python")
-	if err != nil {
-		t.Skip("Python runtime unavailable")
-	}
+	t.Setenv("PATH", "")
 	dir := t.TempDir()
-	audio := filepath.Join(dir, "audio.wav")
-	if err := os.WriteFile(audio, []byte("audio"), 0600); err != nil {
-		t.Fatal(err)
+	track := music.Track{ID: "song", Source: "test", Duration: 4000}
+	base := lyrics.Build("[00:01.00]Hello world", "")
+	calibrated := applyVocalRow(base, vocalRow{0, [][2]int64{{950, 1200}, {1430, 1900}}})
+	path := timingCachePath(dir, track, nil, base)
+	saveTimings(path, base, calibrated)
+	if path == timingCachePath(dir, track, nil, lyrics.Build("[00:01.00]Other words", "")) {
+		t.Fatal("different lyrics shared a cache file")
 	}
-	lookup := func() string {
-		cmd := exec.Command(python, "-I", "-S", "-c", vocalWorker, "missing-model", audio, dir, vocalCacheVersion, "missing-decoder", "cached")
-		cmd.Stdin = strings.NewReader(`{"lines":[],"position":0}`)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("%v: %s", err, out)
+	posts := make(chan func(), 1)
+	p := Player{AlignLyrics: true, LyricCacheDir: dir, track: &track, stream: listeningStream{}, lyrics: base, sourceLyrics: base, lyricsLoaded: true, post: func(f func()) { posts <- f }}
+	p.maybeAlignLyrics(p.gen)
+	defer p.CancelLyricAlignment()
+	select {
+	case f := <-posts:
+		f()
+	case <-time.After(time.Second):
+		t.Fatal("timing cache not restored")
+	}
+	if !p.lyrics[0].Timed || p.lyrics[0].Words[1].Start != 1430*time.Millisecond || base[0].Timed {
+		t.Fatal(p.lyrics)
+	}
+}
+
+// The position crosses the estimated word at the measured attack. Silence, broadband
+// noise, missing audio around a seek and precise timestamps retain their original timing.
+func TestEstimatedWordFollowsBufferedAttack(t *testing.T) {
+	s := newSpectrum(51200)
+	lines := lyrics.Build("[00:02.00]hello", "")
+	for i := 90; i < 110; i++ {
+		s.ring[i].chunk = int64(i)
+		if i >= 97 {
+			for b := 8; b < 18; b++ {
+				s.ring[i].bands[b] = 0.8
+			}
 		}
-		return strings.TrimSpace(string(out))
 	}
-	if got := lookup(); got != "" {
-		t.Fatal(got)
+	at := 1950 * time.Millisecond
+	if got := s.lyricPosition(lines, at, 0); got != lines[0].At {
+		t.Fatalf("crossed word at %v, want %v", got, lines[0].At)
 	}
-	key := sha256.Sum256([]byte("[]" + vocalCacheVersion + "audio"))
-	path := filepath.Join(dir, fmt.Sprintf("ctc-%x.json", key))
-	if err := os.WriteFile(path, []byte(`[{"index":1,"times":[[1,2]]}]`), 0600); err != nil {
-		t.Fatal(err)
+	prev := time.Duration(0)
+	for pos := at - 200*time.Millisecond; pos < at+250*time.Millisecond; pos += time.Millisecond {
+		next := s.lyricPosition(lines, pos, 0)
+		if next < prev {
+			t.Fatalf("clock reversed at %v", pos)
+		}
+		prev = next
 	}
-	if got := lookup(); got != `{"index": 1, "times": [[1, 2]]}` {
-		t.Fatal(got)
+	lines[0].Timed = true
+	if got := s.lyricPosition(lines, at, 0); got != at {
+		t.Fatal("changed authored timing")
+	}
+	lines[0].Timed = false
+	s.ring[99].chunk = -1
+	if got := s.lyricPosition(lines, at, 0); got != at {
+		t.Fatal("used incomplete window")
+	}
+	s.ring[99].chunk = 99
+	for i := 97; i < 110; i++ {
+		for b := range Bands {
+			s.ring[i].bands[b] = 0.8
+		}
+	}
+	if got := s.lyricPosition(lines, at, 0); got != at {
+		t.Fatal("followed broadband onset")
+	}
+}
+
+func BenchmarkEstimatedLyricPosition(b *testing.B) {
+	s := newSpectrum(51200)
+	lines := lyrics.Build("[00:02.00]hello world", "")
+	for i := 90; i < 110; i++ {
+		s.ring[i].chunk = int64(i)
+		if i >= 97 {
+			for j := 8; j < 18; j++ {
+				s.ring[i].bands[j] = 0.8
+			}
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		s.lyricPosition(lines, 1950*time.Millisecond, 0)
 	}
 }

@@ -2,10 +2,14 @@ package player
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -13,9 +17,7 @@ import (
 	"mygo-music/internal/music"
 )
 
-// upgradeLyricsWithAMLL checks the AMLL TTML community database in the
-// background for NetEase songs that only provided line-level LRC, then falls
-// back to real-audio acoustic forced alignment if no TTML is available.
+// Prefer published word times for NetEase tracks with line-only lyrics.
 func (p *Player) upgradeLyrics(gen int, t music.Track, base []lyrics.Line) {
 	if len(base) == 0 || t.ShowID != "" {
 		return
@@ -42,7 +44,7 @@ func (p *Player) upgradeLyrics(gen int, t music.Track, base []lyrics.Line) {
 				})
 				return
 			}
-			// No AMLL TTML found: align the LRC words directly to the song's vocal audio.
+			// Keep source timing estimates when no published word timing is available.
 			p.post(func() {
 				if gen == p.gen {
 					p.maybeAlignLyrics(gen)
@@ -87,33 +89,66 @@ func (p *Player) maybeAlignLyrics(gen int) {
 	if !p.AlignLyrics || gen != p.gen || p.alignCancel != nil || !p.lyricsLoaded || len(p.lyrics) == 0 || p.stream == nil || p.track == nil || p.track.ShowID != "" {
 		return
 	}
-	dl, _ := p.stream.source()
-	if dl == nil || !dl.share() {
+	base := p.sourceLyrics
+	if p.LyricCacheDir == "" || len(base) == 0 {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	p.alignCancel = cancel
-	base := p.sourceLyrics
-	analyze := p.vocalActive
-	duration := p.track.Duration
+	track, info, cache := *p.track, p.info, p.LyricCacheDir
 	focus := p.Position()
-	cache := p.LyricCacheDir
+
+	// The default path reads a single timing file and never opens the audio.
+	if !p.vocalActive {
+		go func() {
+			path := timingCachePath(cache, track, info, base)
+			data, err := os.ReadFile(path)
+			if err != nil || ctx.Err() != nil {
+				return
+			}
+			var rows []vocalRow
+			if json.Unmarshal(data, &rows) != nil {
+				return
+			}
+			lines := slices.Clone(base)
+			changed := false
+			for _, row := range rows {
+				if applyVocalRowInPlace(lines, row) {
+					changed = true
+				}
+			}
+			if changed {
+				p.post(func() {
+					if gen == p.gen && ctx.Err() == nil {
+						p.lyrics = lines
+						p.stateChanged()
+					}
+				})
+			}
+		}()
+		return
+	}
+	dl, _ := p.stream.source()
+	if dl == nil || !dl.share() {
+		p.CancelLyricAlignment()
+		return
+	}
 	go func() {
 		defer dl.release()
-		if analyze {
-			defer p.post(func() {
-				if gen == p.gen && ctx.Err() == nil {
-					p.vocalActive = false
-					p.stateChanged()
-				}
-			})
-		}
+		defer p.post(func() {
+			if gen == p.gen && ctx.Err() == nil {
+				p.vocalActive = false
+				p.stateChanged()
+			}
+		})
+		calibrated := slices.Clone(base)
 		if !lyrics.HasTimedWords(base) {
-			a, err := openShared(dl, duration)
+			a, err := openShared(dl, track.Duration)
 			if err == nil {
 				aligned := alignAudioLyrics(a, base, func() bool { return ctx.Err() != nil })
 				a.Close()
 				if aligned != nil {
+					calibrated = slices.Clone(aligned)
 					p.post(func() {
 						if gen == p.gen && ctx.Err() == nil {
 							p.lyrics = aligned
@@ -123,21 +158,21 @@ func (p *Player) maybeAlignLyrics(gen int) {
 				}
 			}
 		}
-		if cache == "" || ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return
 		}
-		if !analyze {
-			matches, _ := filepath.Glob(filepath.Join(cache, "ctc-*.json"))
-			if len(matches) == 0 {
-				return
+		// Also keep the low-cost acoustic results if optional inference is unavailable.
+		defer func() {
+			if ctx.Err() == nil {
+				saveTimings(timingCachePath(cache, track, info, base), base, calibrated)
 			}
-		}
+		}()
 		root, err := os.UserCacheDir()
 		if err != nil {
 			return
 		}
 		model := filepath.Join(root, "MyGo Music Custom", "vocal-align", "model.onnx")
-		if _, err := os.Stat(model); analyze && err != nil {
+		if _, err := os.Stat(model); err != nil {
 			return
 		}
 		dl.waitFor(1 << 62)
@@ -149,18 +184,173 @@ func (p *Player) maybeAlignLyrics(gen int) {
 			return
 		}
 		defer release()
-		runVocalAlignment(ctx, model, path, cache, base, focus, analyze, func(row vocalRow) {
+		runVocalAlignment(ctx, model, path, cache, base, focus, func(row vocalRow) {
+			if !applyVocalRowInPlace(calibrated, row) {
+				return
+			}
 			p.post(func() {
-				if gen != p.gen || ctx.Err() != nil {
-					return
-				}
-				if updated := applyVocalRow(p.lyrics, row); updated != nil {
-					p.lyrics = updated
-					p.stateChanged()
+				if gen == p.gen && ctx.Err() == nil {
+					if updated := applyVocalRow(p.lyrics, row); updated != nil {
+						p.lyrics = updated
+						p.stateChanged()
+					}
 				}
 			})
 		})
 	}()
+}
+
+// Identify the recording and source timestamps without reading the media payload.
+func timingCachePath(dir string, track music.Track, info *music.Stream, lines []lyrics.Line) string {
+	var quality, format string
+	var size, modified int64
+	if info != nil {
+		quality, format, size = info.Quality, info.Type, info.Size
+		if path, ok := music.PathOf(info.URL); ok {
+			if stat, err := os.Stat(path); err == nil {
+				size, modified = stat.Size(), stat.ModTime().UnixNano()
+			}
+		}
+	}
+	digest := sha256.New()
+	_ = json.NewEncoder(digest).Encode([]any{track.Source, track.ID, track.Duration, quality, format, size, modified, lines})
+	return filepath.Join(dir, fmt.Sprintf("timing-%x.json", digest.Sum(nil)))
+}
+
+func saveTimings(path string, base, aligned []lyrics.Line) {
+	var rows []vocalRow
+	for i, l := range aligned {
+		if !l.Timed || len(l.Words) == 0 || slices.Equal(l.Words, base[i].Words) && l.At == base[i].At && l.End == base[i].End {
+			continue
+		}
+		row := vocalRow{Index: i, Times: make([][2]int64, len(l.Words))}
+		for j, w := range l.Words {
+			row.Times[j] = [2]int64{w.Start.Milliseconds(), w.End.Milliseconds()}
+		}
+		rows = append(rows, row)
+	}
+	if len(rows) == 0 {
+		return
+	}
+	dir := filepath.Dir(path)
+	if os.MkdirAll(dir, 0700) != nil {
+		return
+	}
+	f, err := os.CreateTemp(dir, "timing-*.tmp")
+	if err != nil {
+		return
+	}
+	defer os.Remove(f.Name())
+	err = json.NewEncoder(f).Encode(rows)
+	if closeErr := f.Close(); err == nil && closeErr == nil {
+		_ = os.Rename(f.Name(), path)
+	}
+}
+
+// The player already measures a spectrum for each decoded 1024-sample block.
+// Only estimated words may borrow an attack, within half their distance to
+// the next word. Authored and calibrated timestamps follow the clock directly.
+const lyricWindow = 140 * time.Millisecond
+
+func (p *Player) LyricPosition(offset time.Duration) time.Duration {
+	pos := p.Position() + offset
+	if p.stream == nil || p.track == nil || p.track.ShowID != "" || len(p.lyrics) == 0 {
+		return pos
+	}
+	_, spec := p.stream.source()
+	if spec == nil {
+		return pos
+	}
+	return spec.lyricPosition(p.lyrics, pos, offset)
+}
+
+func (s *spectrum) lyricPosition(lines []lyrics.Line, pos, offset time.Duration) time.Duration {
+	cur := lyrics.Index(lines, pos)
+	for i := max(0, cur); i <= min(len(lines)-1, cur+1); i++ {
+		l := &lines[i]
+		if l.Timed || len(l.Words) == 0 || l.At-pos > lyricWindow {
+			continue
+		}
+		j := sort.Search(len(l.Words), func(j int) bool { return l.Words[j].Start >= pos })
+		for k := max(0, j-1); k <= min(len(l.Words)-1, j); k++ {
+			at := l.Words[k].Start
+			radius := lyricWindow
+			if k > 0 {
+				radius = min(radius, (at-l.Words[k-1].Start)/2)
+			} else if i > 0 {
+				prev := lines[i-1]
+				last := prev.At
+				if n := len(prev.Words); n > 0 {
+					last = prev.Words[n-1].Start
+				}
+				radius = min(radius, (at-last)/2)
+			}
+			if k+1 < len(l.Words) {
+				radius = min(radius, (l.Words[k+1].Start-at)/2)
+			} else if i+1 < len(lines) {
+				radius = min(radius, (lines[i+1].At-at)/2)
+			}
+			d := pos - at
+			if d <= -radius || d >= radius || lyrics.IsCredit(l.Text) {
+				continue
+			}
+			shift := s.lyricAttack(at-offset, radius/2)
+			if shift == 0 {
+				continue
+			}
+			// Map the attack to the word start and rejoin the original clock
+			// at both ends of the window. This keeps adjacent words ordered.
+			if d <= shift {
+				return at - radius + (d+radius)*radius/(shift+radius)
+			}
+			return at + (d-shift)*radius/(radius-shift)
+		}
+	}
+	return pos
+}
+
+// Read a complete window from the existing ring. Gaps after seeks, weak
+// changes and broadband percussion leave the estimated word where it was.
+func (s *spectrum) lyricAttack(at, span time.Duration) time.Duration {
+	step := time.Duration(fftSize) * time.Second / time.Duration(s.rate)
+	if span < step || at < span+step {
+		return 0
+	}
+	first, last := int64((at-span)/step), int64((at+span)/step)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	best := float32(.067)
+	var delta time.Duration
+	for c := first; c <= last; c++ {
+		a, b := &s.ring[(c-1)%int64(len(s.ring))], &s.ring[c%int64(len(s.ring))]
+		if a.chunk != c-1 || b.chunk != c {
+			return 0
+		}
+		var voice, other float32
+		for j := 0; j < Bands; j++ {
+			rise := max(float32(0), b.bands[j]-a.bands[j])
+			if j >= 8 && j < 18 {
+				voice += rise
+			} else {
+				other += rise
+			}
+		}
+		score := voice/10 - other/14
+		stamp := time.Duration(c)*step + step/2
+		if score > best && stamp >= at-span && stamp <= at+span {
+			best, delta = score, stamp-at
+		}
+	}
+	return delta
+}
+
+// Wake once ahead of an estimated boundary, then within one display frame
+// of the audible attack. Long pauses need no continuous polling.
+func EstimatedLyricWait(wait time.Duration) time.Duration {
+	if wait > lyricWindow {
+		return wait - lyricWindow
+	}
+	return min(wait, 16*time.Millisecond)
 }
 
 func alignAudioLyrics(a Audio, lines []lyrics.Line, cancelled func() bool) []lyrics.Line {
