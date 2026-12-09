@@ -111,3 +111,39 @@ func TestLastFMAuthAndScrobbleFlow(t *testing.T) {
 		t.Fatalf("nowPlaying=%v scrobble=%v", nowPlayingGot.Load(), scrobbleGot.Load())
 	}
 }
+
+func TestLastFMInitThenOpenSettingsPreservesCredentials(t *testing.T) {
+	a := newTestApp()
+	a.settings.LastFMAPIKey = "saved-api-key"
+	a.settings.LastFMSharedSecret = "saved-shared-secret"
+	a.settings.LastFMUser = "Glllam"
+	a.settings.LastFMSessionKey = "sk-existing"
+	a.settings.LastFMEnabled = true
+
+	// Simulate real app startup: initLastFM runs before settings are ever opened.
+	a.initLastFM()
+
+	a.settingsPage.Set("lastfm")
+	tt := ui.NewTester(a.settingsView, 820, 560)
+	tt.Frame()
+
+	if got := a.lastfm.apiKeyBuf.Peek(); got != "saved-api-key" {
+		t.Fatalf("apiKeyBuf = %q, want %q", got, "saved-api-key")
+	}
+	if got := a.lastfm.secretBuf.Peek(); got != "saved-shared-secret" {
+		t.Fatalf("secretBuf = %q, want %q", got, "saved-shared-secret")
+	}
+
+	// Simulating focus leave must not wipe saved credentials.
+	a.commitLastFMInputs()
+	if a.settings.LastFMAPIKey != "saved-api-key" || a.settings.LastFMSharedSecret != "saved-shared-secret" {
+		t.Fatalf("commitLastFMInputs clobbered credentials: key=%q secret=%q", a.settings.LastFMAPIKey, a.settings.LastFMSharedSecret)
+	}
+
+	// Unsaved in-progress edits survive subsequent ensureLastFMInputs calls.
+	a.lastfm.apiKeyBuf.Set("edited-key")
+	a.ensureLastFMInputs()
+	if got := a.lastfm.apiKeyBuf.Peek(); got != "edited-key" {
+		t.Fatalf("ensureLastFMInputs overwrote in-progress edit: got %q, want %q", got, "edited-key")
+	}
+}

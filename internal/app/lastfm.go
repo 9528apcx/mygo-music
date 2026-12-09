@@ -38,12 +38,6 @@ type lastfmState struct {
 }
 
 func (l *lastfmState) init() {
-	if l.apiKeyBuf == nil {
-		l.apiKeyBuf = ui.NewSignal("")
-	}
-	if l.secretBuf == nil {
-		l.secretBuf = ui.NewSignal("")
-	}
 	if l.rev == nil {
 		l.rev = ui.NewSignal(0)
 	}
@@ -317,14 +311,12 @@ func (a *app) commitLastFMInputs() {
 }
 
 func (a *app) ensureLastFMInputs() {
+	a.lastfm.init()
 	if a.lastfm.apiKeyBuf == nil {
 		a.lastfm.apiKeyBuf = ui.NewSignal(a.settings.LastFMAPIKey)
 	}
 	if a.lastfm.secretBuf == nil {
 		a.lastfm.secretBuf = ui.NewSignal(a.settings.LastFMSharedSecret)
-	}
-	if a.lastfm.rev == nil {
-		a.lastfm.rev = ui.NewSignal(0)
 	}
 	a.lastfm.bufsLoaded = true
 }
