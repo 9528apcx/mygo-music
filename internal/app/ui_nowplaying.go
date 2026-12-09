@@ -1003,6 +1003,29 @@ func (a *app) watchTimedIndex(linesFn func() []lyrics.Line, adjust func(lines []
 	return cur
 }
 
+func lyricSweep(w lyrics.Word, pos time.Duration) float32 {
+	if pos < w.Start {
+		return 0
+	}
+	if pos >= w.End {
+		return 1
+	}
+	return float32(pos-w.Start) / float32(w.End-w.Start)
+}
+
+func sweepNextWait(words []lyrics.Word, pos time.Duration) time.Duration {
+	wait := wordNextWait(words, pos)
+	for _, w := range words {
+		if pos >= w.Start && pos < w.End {
+			frame := min(time.Second/60, w.End-pos)
+			if wait < 0 || frame < wait {
+				wait = frame
+			}
+		}
+	}
+	return wait
+}
+
 // An active word lights immediately. Sleep until the next word starts.
 func wordNextWait(words []lyrics.Word, pos time.Duration) time.Duration {
 	for _, w := range words {
@@ -1212,7 +1235,7 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 					text.Children(func() {
 						if len(l.Words) > 0 {
 							ui.Show(on.Get, func() {
-								// The line sung lights up word by word as it is sung.
+								// Follow the active line's audio clock.
 								wpos := ui.NewSignal(a.lyricPosition(a.ps.track.Peek())).OwnedWrite()
 								wtick := ui.NewSignal(0).OwnedWrite()
 								type wordWatch struct {
@@ -1237,6 +1260,9 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 										return
 									}
 									wait := wordNextWait(l.Words, pos)
+									if st.offset != nil {
+										wait = sweepNextWait(l.Words, pos)
+									}
 									if wait < 0 {
 										return
 									}
@@ -1245,6 +1271,22 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 									})
 									ui.OnCleanup(cancel)
 								})
+								if st.offset != nil {
+									ui.Row().Key("words").Lang(lang).Style(style.Wrap(true), style.MaxWidth(style.Percent(100))).Children(func() {
+										for wi, w := range l.Words {
+											glyph := func(color style.Color) {
+												ui.Text(w.Text).Lang(lang).Style(style.FontSize(st.size), style.FontWeight(style.Weight(st.weight)), style.LineHeight(st.lineHeight), style.LetterSpacing(-0.4), style.NoWrap(true), style.TextColor(color))
+											}
+											ui.Box().Key(wi).Children(func() {
+												glyph(white.Alpha(0.38))
+												ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Bottom(0), style.Align(style.Start), style.Overflow(style.Clip), style.Width(func() style.Length {
+													return style.Percent(100 * lyricSweep(w, wpos.Get()))
+												})).PassThrough(true).Children(func() { glyph(white) })
+											})
+										}
+									})
+									return
+								}
 								ui.RichText(func() {
 									for wi, wd := range l.Words {
 										w := wd

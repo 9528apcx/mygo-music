@@ -138,3 +138,19 @@ func TestLyricTimingSeek(t *testing.T) {
 		t.Fatal("seek went before start")
 	}
 }
+
+// The sweep crosses a held glyph continuously and sleeps through a vocal pause.
+func TestScrollingLyricSweep(t *testing.T) {
+	words := []lyrics.Word{{Start: time.Second, End: 3 * time.Second}, {Start: 4 * time.Second, End: 5 * time.Second}}
+	for _, tc := range []struct {
+		at   time.Duration
+		want float32
+	}{{0, 0}, {time.Second, 0}, {1500 * time.Millisecond, .25}, {2 * time.Second, .5}, {3 * time.Second, 1}} {
+		if got := lyricSweep(words[0], tc.at); got != tc.want {
+			t.Fatalf("at %v: %v, want %v", tc.at, got, tc.want)
+		}
+	}
+	if sweepNextWait(words, 2*time.Second) != time.Second/60 || sweepNextWait(words, 3*time.Second) != time.Second || sweepNextWait(words, 5*time.Second) != -1 {
+		t.Fatal("incorrect sweep scheduling")
+	}
+}
