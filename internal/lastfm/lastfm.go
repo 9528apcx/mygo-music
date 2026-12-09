@@ -37,6 +37,7 @@ const (
 	ErrCodeTokenExpired           = 15
 	ErrCodeTemporarilyUnavailable = 16
 	ErrCodeRateLimitExceeded      = 29
+	ErrCodeProRequired            = 33
 )
 
 // APIError is an error returned by the Last.fm API.
@@ -184,10 +185,18 @@ func (c *Client) call(ctx context.Context, httpMethod string, creds Credentials,
 	if err != nil {
 		return err
 	}
+	return c.request(req, out)
+}
+
+func (c *Client) request(req *http.Request, out any) error {
 	req.Header.Set("User-Agent", "MyGoMusicCustom/1.0")
 
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
+		var transport *url.Error
+		if errors.As(err, &transport) {
+			return fmt.Errorf("last.fm request: %w", transport.Err)
+		}
 		return err
 	}
 	defer resp.Body.Close()
@@ -214,6 +223,52 @@ func (c *Client) call(ctx context.Context, httpMethod string, creds Credentials,
 		}
 	}
 	return nil
+}
+
+type ChartAlbum struct {
+	Title    string
+	Artist   string
+	ImageURL string
+}
+
+// TagAlbums reads a public tag chart with the app's API key.
+func (c *Client) TagAlbums(ctx context.Context, apiKey, tag string) ([]ChartAlbum, error) {
+	query := url.Values{
+		"method": {"tag.getTopAlbums"}, "api_key": {apiKey},
+		"tag": {tag}, "limit": {"30"}, "format": {"json"},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint()+"?"+query.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Albums struct {
+			Album []struct {
+				Name   string `json:"name"`
+				Artist struct {
+					Name string `json:"name"`
+				} `json:"artist"`
+				Image []struct {
+					URL string `json:"#text"`
+				} `json:"image"`
+			} `json:"album"`
+		} `json:"albums"`
+	}
+	if err := c.request(req, &result); err != nil {
+		return nil, err
+	}
+	albums := make([]ChartAlbum, 0, len(result.Albums.Album))
+	for _, item := range result.Albums.Album {
+		album := ChartAlbum{Title: item.Name, Artist: item.Artist.Name}
+		for _, image := range item.Image {
+			if strings.HasPrefix(image.URL, "https://lastfm.freetls.fastly.net/") ||
+				strings.HasPrefix(image.URL, "https://lastfm-img2.akamaized.net/") {
+				album.ImageURL = image.URL
+			}
+		}
+		albums = append(albums, album)
+	}
+	return albums, nil
 }
 
 // GetToken requests a temporary desktop auth token.

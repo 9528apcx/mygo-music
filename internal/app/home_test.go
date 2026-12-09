@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,150 @@ import (
 	"mygo-music/internal/local"
 	"mygo-music/internal/music"
 )
+
+// One chart-card click opens the matched album and Back returns to the chart.
+func TestChartAlbumOpensDirectly(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	const chartID, entry = "example-chart", "chart-entry?title=Matched"
+	view := route{page: pageBrowse, src: a.library.id, id: chartID}
+	a.route = view
+	a.browses[chartID] = &browseData{page: &music.Browse{Sections: []music.Section{{
+		Links: []music.Link{{Title: "Matched", Page: entry, Rank: 1}},
+	}}}, at: time.Now()}
+	fake(a).browse = func(page string) (*music.Browse, error) {
+		return &music.Browse{AlbumID: "47", Sections: []music.Section{{
+			Albums: []music.Album{{ID: "47", Name: "Matched", ImageURL: "https://example.invalid/cover.jpg"}},
+		}}}, nil
+	}
+	fake(a).album = func(id string) (*music.AlbumPage, error) {
+		return &music.AlbumPage{Album: music.Album{ID: id, Name: "Matched"}}, nil
+	}
+	tt := ui.NewTester(a.view, 1180, 780)
+	tt.Frame()
+	if a.browses[entry] == nil {
+		t.Fatal("the visible chart card did not ask for its missing cover")
+	}
+	if err := tt.Click("Matched"); err != nil {
+		t.Fatal(err)
+	}
+	runPost(t, ch)
+	if a.route.page != pageAlbum || a.route.id != "47" {
+		t.Fatalf("first click landed on %+v", a.route)
+	}
+	if len(a.history) == 0 || a.history[len(a.history)-1] != view {
+		t.Fatalf("chart was not the previous page: %+v", a.history)
+	}
+	runPost(t, ch)
+}
+
+// A background cover prefetch failure must not leave a clicked chart album broken with an error.
+func TestChartClickRetriesAfterBackgroundLookupFailure(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	const chartID, entry = "example-chart", "chart-entry?title=Later&artist=Band&kind=albums"
+	a.route = route{page: pageBrowse, src: a.library.id, id: chartID}
+	a.browses[chartID] = &browseData{page: &music.Browse{Sections: []music.Section{{
+		Links: []music.Link{{Title: "Later", Subtitle: "Band", Page: entry, Rank: 88}},
+	}}}, at: time.Now()}
+	calls := 0
+	fake(a).browse = func(page string) (*music.Browse, error) {
+		calls++
+		if calls == 1 {
+			return nil, music.ErrUnavailable
+		}
+		return &music.Browse{AlbumID: "88", Sections: []music.Section{{
+			Albums: []music.Album{{ID: "88", Name: "Later"}},
+		}}}, nil
+	}
+	fake(a).album = func(id string) (*music.AlbumPage, error) {
+		return &music.AlbumPage{Album: music.Album{ID: id, Name: "Later"}}, nil
+	}
+	tt := ui.NewTester(a.view, 1180, 780)
+	tt.Frame()
+	runPost(t, ch)
+	if !a.browses[entry].bgFailed || a.browses[entry].err != "" {
+		t.Fatalf("expected silent background failure, got %+v", a.browses[entry])
+	}
+	if err := tt.Click("Later"); err != nil {
+		t.Fatal(err)
+	}
+	runPost(t, ch)
+	if a.route.page != pageAlbum || a.route.id != "88" {
+		t.Fatalf("click after background failure landed on %+v (err=%q)", a.route, a.browses[entry].err)
+	}
+}
+
+// Clicking a chart's web link opens its HTTPS URL while leaving the Browse page in place.
+func TestBrowseOpensExternalChart(t *testing.T) {
+	a := newTestApp()
+	target := "https://rateyourmusic.com/charts/top/album/all-time/"
+	a.home = &music.Browse{Sections: []music.Section{{
+		Title: "Rate Your Music", LinkList: true,
+		Links: []music.Link{{Title: "All-time albums", URL: target}, {Title: "Invalid target", URL: "file:///C:/Windows"}},
+	}}}
+	var opened []string
+	prev := openExternalURL
+	openExternalURL = func(url string) error { opened = append(opened, url); return nil }
+	defer func() { openExternalURL = prev }()
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	for _, label := range []string{"All-time albums", "Invalid target"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a.route.page != pageHome || len(opened) != 1 || opened[0] != target {
+		t.Fatalf("opened %v, route %+v", opened, a.route)
+	}
+}
+
+type chartTestSource struct {
+	*fakeSource
+	imported chan [2]string
+}
+
+func (s *chartTestSource) ImportChart(source, text string) error {
+	s.imported <- [2]string{source, text}
+	return nil
+}
+
+// Saving a pasted chart submits the current source and reloads its entries.
+func TestBrowseImportsLocalChart(t *testing.T) {
+	a := newTestApp()
+	const id = "community-chart"
+	const target = "https://rateyourmusic.com/charts/top/album/all-time/"
+	chart := &music.Browse{Title: "Top Albums", ChartImport: target}
+	ch := posts(a)
+	source := &chartTestSource{fakeSource: fake(a), imported: make(chan [2]string, 1)}
+	source.caps["importChart"] = true
+	source.browse = func(string) (*music.Browse, error) {
+		return &music.Browse{Title: chart.Title, ChartImport: target, Sections: []music.Section{{
+			Links: []music.Link{{Title: "Imported album", Rank: 1, Page: "album-match"}},
+		}}}, nil
+	}
+	a.library.src = source
+	a.route = route{page: pageBrowse, id: id, src: a.library.id}
+	a.browses[id] = &browseData{page: chart, at: time.Now()}
+	tt := ui.NewTester(a.view, 1180, 780)
+	tt.Frame()
+	if err := tt.Click("Import Local Chart"); err != nil {
+		t.Fatal(err)
+	}
+	const entries = "1\tArtist\tImported album"
+	tt.Type(entries)
+	if err := tt.Click("Save Chart"); err != nil {
+		t.Fatal(err)
+	}
+	if got := wait(t, source.imported, "the chart import"); got != [2]string{target, entries} {
+		t.Fatalf("imported %q", got)
+	}
+	runPost(t, ch)
+	runPost(t, ch)
+	if a.browses[id].chartEditing || a.browses[id].page.Sections[0].Links[0].Title != "Imported album" {
+		t.Fatal("chart entries did not reload after import")
+	}
+}
 
 // localApp has only the built-in source, keeping its data in a directory of
 // the test's, with no folders yet.
@@ -60,6 +205,59 @@ func TestHomeShowsTheSourcesSections(t *testing.T) {
 
 // browseApp's source answers with a page of what a page is called, which the
 // test finds in asked.
+// The profile button sends both actions and keeps the confirmed state after failure.
+func TestBrowseCanFollowUser(t *testing.T) {
+	a := newTestApp()
+	a.account = &music.Account{ID: "7"}
+	ch := posts(a)
+	calls := make(chan bool, 3)
+	a.library.src = &testUserFollower{Source: a.library.src, calls: calls}
+	const pageID = "user?id=73"
+	profile := &music.BrowseUser{ID: "73"}
+	a.library.browses[pageID] = &browseData{page: &music.Browse{Title: "Listener", User: profile}}
+	a.route = route{page: pageBrowse, src: "fake", id: pageID}
+	tt := ui.NewTester(a.view, 880, 660)
+	tt.Frame()
+	if err := tt.Click("Follow"); err != nil {
+		t.Fatal(err)
+	}
+	if !wait(t, calls, "follow request") {
+		t.Fatal("asked to unfollow")
+	}
+	runPost(t, ch)
+	tt.Frame()
+	if !profile.Following {
+		t.Fatal("the confirmed follow was not shown")
+	}
+	if err := tt.Click("Unfollow"); err != nil {
+		t.Fatal(err)
+	}
+	if wait(t, calls, "unfollow request") {
+		t.Fatal("asked to follow again")
+	}
+	runPost(t, ch)
+	if !profile.Following {
+		t.Fatal("a rejected unfollow changed the confirmed state")
+	}
+}
+
+type testUserFollower struct {
+	music.Source
+	calls chan bool
+}
+
+func (s *testUserFollower) Can(what string) bool {
+	return what == "followUser" || s.Source.Can(what)
+}
+
+func (s *testUserFollower) FollowUser(id string, on bool) error {
+	s.calls <- on
+	if id != "73" || !on {
+		return music.ErrUnavailable
+	}
+	return nil
+}
+
 func browseApp() (*app, chan func(), chan string) {
 	a := newTestApp()
 	ch := posts(a)
@@ -374,4 +572,71 @@ func TestLibraryChangedReloadsWhatShows(t *testing.T) {
 		t.Fatalf("asked for %q", page)
 	}
 	until(t, ch, func() bool { return a.browses["top"].page.Title == "Page top" })
+}
+
+func TestChartStaleOfflineKeepsCachedPageSilently(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	fake(a).browse = func(string) (*music.Browse, error) {
+		return nil, errors.New("offline")
+	}
+	pageID := "chart?source=bea-all"
+	cached := &music.Browse{Title: "Top Albums of All Time"}
+	a.browses[pageID] = &browseData{
+		page: cached,
+		at:   time.Now().Add(-2 * chartFreshFor(pageID)),
+	}
+
+	a.loadBrowse(a.library, pageID, false)
+	runPost(t, ch)
+
+	d := a.browses[pageID]
+	if d.page != cached {
+		t.Fatalf("cached chart page was lost: %+v", d.page)
+	}
+	if d.err != "" {
+		t.Fatalf("expected zero error when serving cached chart offline, got %q", d.err)
+	}
+}
+
+func TestPrewarmChartsAndLastFMTags(t *testing.T) {
+	for _, tag := range []string{"shoegaze", "ambient", "jazz", "experimental", "post-punk", "hip-hop", "electronic"} {
+		if got := lastFMChartTag("netease-cloud-music", "chart?source=lastfm-"+tag); got != tag {
+			t.Fatalf("lastFMChartTag(%q) = %q", tag, got)
+		}
+	}
+
+	a := newTestApp()
+	ch := posts(a)
+	fake(a).browse = func(page string) (*music.Browse, error) {
+		if page == "chart?source=fail" {
+			return nil, errors.New("network error")
+		}
+		return &music.Browse{Title: "Warmed " + page}, nil
+	}
+
+	done := make(chan struct{})
+	go func() {
+		a.runChartPrewarm(a.library, []string{"chart?source=bea-all", "chart?source=fail"}, 0, 0)
+		close(done)
+	}()
+	until(t, ch, func() bool {
+		d := a.browses["chart?source=bea-all"]
+		return d != nil && d.page != nil && d.page.Title == "Warmed chart?source=bea-all"
+	})
+	<-done
+	if d := a.browses["chart?source=fail"]; d != nil && d.err != "" {
+		t.Fatalf("prewarm should stay silent on failure, got err %q", d.err)
+	}
+}
+
+func TestChartMatchedCoverHelper(t *testing.T) {
+	p := &music.Browse{
+		Sections: []music.Section{{
+			Albums: []music.Album{{ID: "1", ImageURL: "https://p1.music.126.net/hi.jpg"}},
+		}},
+	}
+	if got := chartMatchedCover(p); got != "https://p1.music.126.net/hi.jpg" {
+		t.Fatalf("chartMatchedCover = %q", got)
+	}
 }

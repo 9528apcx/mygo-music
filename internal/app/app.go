@@ -118,6 +118,10 @@ type app struct {
 	query     string
 	searchBox ui.Handle
 
+	playlistSearchOpen bool
+	playlistQuery      string
+	playlistSearchBox  ui.Handle
+
 	settingsPage      string // the settings' page that shows
 	settingsQuery     string // what's searched for in the settings
 	settingsSearchBox ui.Handle
@@ -163,6 +167,7 @@ type app struct {
 	quiet                 quietState    // the quiet parts of the song playing, for its top comments
 	sig                   playerSig
 	quitting              bool
+	closing               atomic.Bool
 
 	settings          settings
 	settingsWin       *mygo.Window
@@ -363,6 +368,8 @@ func Run() error {
 		a.pl.Quality = func() string { return a.settings.Quality }
 		a.pl.Normalize = func() bool { return a.settings.Normalize }
 		a.pl.Cache = newSongCache(a.settings.CacheMB)
+		a.pl.LyricCacheDir = userDataDir("lyrics-cache")
+		a.pl.AlignLyrics = true
 		a.pl.Changed = func() {
 			a.keepSession()
 			a.syncCaptions()
@@ -435,6 +442,7 @@ func Run() error {
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
+		a.closing.Store(true)
 		if a.pl != nil {
 			a.pl.FlushScrobble()
 		}

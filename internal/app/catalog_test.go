@@ -788,11 +788,11 @@ func TestCatalogFrameBudget(t *testing.T) {
 	}
 }
 
-// Opening an album's comments must page that album rather than a song.
+// Album comments load the next page when scrolled down and retry a failed page.
 func TestAlbumComments(t *testing.T) {
 	a := catalogApp()
 	ch := posts(a)
-	source := &testAlbumCommentSource{Source: a.library.src, offsets: make(chan int, 2)}
+	source := &testAlbumCommentSource{Source: a.library.src, offsets: make(chan int, 3), failMore: true}
 	a.library.src = source
 	d := a.albums["8"]
 	total := 392
@@ -809,7 +809,7 @@ func TestAlbumComments(t *testing.T) {
 	if err := tt.Click("Comments"); err != nil {
 		t.Fatal(err)
 	}
-	until(t, ch, func() bool { return len(d.comments) == 1 })
+	until(t, ch, func() bool { return len(d.comments) == 50 })
 	if offset := wait(t, source.offsets, "first comment page"); offset != 0 {
 		t.Fatalf("first offset = %d", offset)
 	}
@@ -823,19 +823,36 @@ func TestAlbumComments(t *testing.T) {
 	if _, ok := tt.Find("392"); !ok {
 		t.Fatal("comment total is missing from the tab")
 	}
-	if err := tt.Click("Load More"); err != nil {
+	if len(source.offsets) != 0 {
+		t.Fatal("requested the next page while the end was far below the viewport")
+	}
+	tt.Scroll(650, 540, 0, 5000)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if offset := wait(t, source.offsets, "the next page after scrolling"); offset != 50 {
+		t.Fatalf("next offset = %d", offset)
+	}
+	until(t, ch, func() bool { return d.commentsPaged.err != "" })
+	tt.Frame()
+	if len(source.offsets) != 0 {
+		t.Fatal("automatically retried a failed page")
+	}
+	tt.Scroll(650, 540, 0, 3000)
+	tt.Advance(time.Second)
+	if err := tt.Click("Retry"); err != nil {
 		t.Fatal(err)
 	}
-	until(t, ch, func() bool { return len(d.comments) == 2 })
-	if offset := wait(t, source.offsets, "next comment page"); offset != 1 || len(d.comments) != 2 || d.commentsPaged.more {
+	until(t, ch, func() bool { return len(d.comments) == 51 })
+	if offset := wait(t, source.offsets, "the retried page"); offset != 50 || d.commentsPaged.more {
 		t.Fatalf("next offset = %d, comments = %v, more = %v", offset, d.comments, d.commentsPaged.more)
 	}
 }
 
 type testAlbumCommentSource struct {
 	music.Source
-	offsets chan int
-	sent    chan string
+	offsets  chan int
+	sent     chan string
+	failMore bool
 }
 
 func (s *testAlbumCommentSource) AlbumComments(id string, offset int) (*music.CommentPage, error) {
@@ -843,10 +860,20 @@ func (s *testAlbumCommentSource) AlbumComments(id string, offset int) (*music.Co
 		return nil, fmt.Errorf("unexpected album ID: %s", id)
 	}
 	s.offsets <- offset
-	return &music.CommentPage{Comments: []music.Comment{{ID: fmt.Sprint(offset), Text: "A comment"}}, Total: 392, More: offset == 0}, nil
+	if offset != 0 && s.failMore {
+		s.failMore = false
+		return nil, errors.New("offline")
+	}
+	comments := []music.Comment{{ID: fmt.Sprint(offset), Text: "A comment"}}
+	if offset == 0 {
+		for i := 1; i < 50; i++ {
+			comments = append(comments, music.Comment{ID: fmt.Sprint(i), Text: "Another comment"})
+		}
+	}
+	return &music.CommentPage{Comments: comments, Total: 392, More: offset == 0}, nil
 }
 
-// A reply must address the selected comment and refresh the album after sending.
+// A reply addresses the selected comment and appears as soon as the source confirms it.
 func TestReplyToAlbumComment(t *testing.T) {
 	a := catalogApp()
 	ch := posts(a)
@@ -860,6 +887,7 @@ func TestReplyToAlbumComment(t *testing.T) {
 		d.comments = append(d.comments, music.Comment{ID: fmt.Sprint(100 + i), Text: "Another album comment"})
 	}
 	d.commentsPaged.loaded = true
+	before := len(d.comments)
 	a.open(route{page: pageAlbum, id: "8"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
@@ -896,9 +924,10 @@ func TestReplyToAlbumComment(t *testing.T) {
 	if got := wait(t, src.sent, "album reply"); got != "8/17/Good point!" {
 		t.Errorf("posted %q", got)
 	}
-	until(t, ch, func() bool { return len(d.comments) == 0 })
-	if d.commentsPaged.loaded {
-		t.Fatal("comments were not reset after posting")
+	until(t, ch, func() bool { return !d.posting })
+	tt.Frame()
+	if len(d.comments) != before+1 || d.comments[0].ID != "18" || !tt.HasText("Good point!") {
+		t.Fatal("the confirmed reply was not shown alongside the existing comments")
 	}
 }
 
@@ -944,7 +973,7 @@ func TestAlbumTabsStayAvailableAfterScrollingDetails(t *testing.T) {
 	if err := tt.Click("Comments"); err != nil {
 		t.Fatal(err)
 	}
-	if d.tab != albumComments {
+	if d.tab != collectionDiscussion {
 		t.Fatal("did not switch from scrolled details to comments")
 	}
 	if _, ok := tt.Find("An album comment"); !ok {
@@ -953,7 +982,7 @@ func TestAlbumTabsStayAvailableAfterScrollingDetails(t *testing.T) {
 	if err := tt.Click("Songs"); err != nil {
 		t.Fatal(err)
 	}
-	if d.tab != albumSongs {
+	if d.tab != collectionSongs {
 		t.Fatal("did not switch back to songs")
 	}
 }

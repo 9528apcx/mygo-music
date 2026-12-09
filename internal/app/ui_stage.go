@@ -2,7 +2,10 @@ package app
 
 import (
 	"math"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -19,7 +22,7 @@ import (
 // last says it ends its line.
 type wordShape struct {
 	x, y, rotate, scale, drift float32
-	margin                     float32
+	width, margin              float32
 	last                       bool
 }
 
@@ -66,20 +69,48 @@ func stageShapes(c *ui.Context, l *lyrics.Line, f float32) []wordShape {
 			rotate: (lineRandom(ws, 3) - 0.5) * 10,
 			scale:  1.1 + lineRandom(ws, 4)*0.2,
 			drift:  (lineRandom(ws, 5) - 0.5) * 10,
+			width:  widths[i],
 		}
 	}
-	spaceWords(shapes, widths, f*0.08)
+	spaceWords(l.Words, shapes, widths, f*0.08)
 	if len(shapes) > 0 {
 		shapes[len(shapes)-1].last = true
 	}
 	return shapes
 }
 
+// isJoinedSyllable reports whether words[i] and words[i+1] are split syllables
+// of the same non-CJK word (e.g. YRC "my" + "ster" + "ious ") so they stay
+// visually joined without a wide inter-word gap.
+func isJoinedSyllable(cur, next string) bool {
+	if cur == "" || next == "" {
+		return false
+	}
+	last, _ := utf8.DecodeLastRuneInString(cur)
+	first, _ := utf8.DecodeRuneInString(next)
+	if unicode.IsSpace(last) || unicode.IsSpace(first) {
+		return false
+	}
+	if unicode.In(last, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) ||
+		unicode.In(first, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) {
+		return false
+	}
+	return (unicode.IsLetter(last) || strings.ContainsRune("'’-", last)) &&
+		(unicode.IsLetter(first) || strings.ContainsRune("'’-", first))
+}
+
 // spaceWords leaves room after each word, so that a word swelling as it
 // is sung does not run into the next: half of each one's growth, and how
 // far it is moved towards the next, as Folia spaces them, and gap.
-func spaceWords(shapes []wordShape, widths []float32, gap float32) {
+func spaceWords(words []lyrics.Word, shapes []wordShape, widths []float32, gap float32) {
 	for i := range shapes {
+		if i+1 < len(words) && isJoinedSyllable(words[i].Text, words[i+1].Text) {
+			shapes[i+1].x = shapes[i].x
+			shapes[i+1].y = shapes[i].y
+			shapes[i+1].rotate = shapes[i].rotate
+			shapes[i].margin = gap * 0.25
+			continue
+		}
 		grow := widths[i] * (shapes[i].scale*1.4 - 1) / 2
 		next, toward := float32(0), float32(0)
 		if i+1 < len(shapes) {
@@ -223,31 +254,36 @@ func (a *app) stageLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w, 
 	})
 }
 
-// stageWord shows a word as it is at pos: waiting to be sung, being sung,
-// or sung.
+// stageWord shows a word as it is at pos: waiting to be sung, being sung
+// with a left-to-right karaoke light sweep locked to [Start, End], or sung.
 func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.Duration, f float32, accent ui.Color) {
-	const lookahead = 80 * time.Millisecond
-	start := word.Start - lookahead
-	end := max(word.End, word.Start+150*time.Millisecond)
-	since := float32((pos - start).Seconds())
+	end := max(word.End, word.Start+120*time.Millisecond)
+	since := float32((pos - word.Start).Seconds())
 	after := float32((pos - end).Seconds())
 	singing := float32(max(0.08, (end - word.Start).Seconds()))
 
 	// Waiting: small, off to the side, turned and unseen.
 	x := s.x + float32(math.Sin(float64(s.y)))*100
 	y := s.y + float32(math.Cos(float64(s.x)))*50
-	scale, rotate, opacity, blur := float32(0.5), s.rotate+20, float32(0), float32(10)
-	color := white.Alpha(0.5)
+	scale, rotate, opacity, blur := float32(0.5), s.rotate+20, float32(0), float32(6)
+	color := white.Alpha(0.42)
 	glow := float32(0)
+	sweep := float32(-1)
 	if since > 0 {
-		// Sung: springing to its place, larger, sharp, filling with light.
-		e := springStep(since)
+		// Sung: snapping into place right on beat and sweeping with light across [Start, End].
+		e := springStep(since * 1.35)
 		x, y = lerp(x, s.x, e), lerp(y, s.y, e)
 		scale, rotate = lerp(0.5, s.scale*1.4, e), lerp(s.rotate+20, s.rotate, e)
-		opacity = clamp01(since / 0.1)
-		blur = 10 * (1 - clamp01(since/0.2))
-		color = white.Alpha(lerp(0.5, 1, clamp01(since/singing)))
-		glow = clamp01(since / max(0.08, 0.3*singing))
+		opacity = clamp01(since / 0.045)
+		blur = 6 * (1 - clamp01(since/0.075))
+		prog := clamp01(since / singing)
+		if s.width > 0 && after <= 0 {
+			color = white.Alpha(0.42)
+			sweep = prog
+		} else {
+			color = white.Alpha(lerp(0.5, 1, prog))
+		}
+		glow = clamp01(since / max(0.06, 0.22*singing))
 	}
 	if after > 0 {
 		// Past: back to its size, a little dimmer, drifting as it rests.
@@ -255,8 +291,9 @@ func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.D
 		scale = lerp(s.scale*1.4, s.scale, q)
 		opacity = lerp(1, 0.82, q)
 		rotate = s.rotate + s.drift*clamp01(after/5)
-		color = white.Alpha(lerp(1, 0.5, easeOutCubic(after/0.8)))
-		glow = 1 - clamp01(after/0.9)
+		color = white.Alpha(lerp(1, 0.55, easeOutCubic(after/0.75)))
+		glow = 1 - clamp01(after/0.85)
+		sweep = -1
 	}
 
 	box := ui.Box(c).MarginEnd(s.margin).Translate(x, y).Rotate(rotate).Scale(scale, scale).Opacity(opacity)
@@ -264,6 +301,14 @@ func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.D
 		text := ui.Text(c.Key("body"), word.Text).FontSize(f).FontWeight(800).NoWrap().TextColor(color)
 		if blur > 0.3 {
 			text.Blur(blur)
+		}
+		if sweep > 0 && s.width > 0 {
+			ui.Box(c.Key("sweep")).Absolute().Top(0).Left(0).Bottom(0).Width(s.width * sweep).Clip().PassThrough().Children(func() {
+				lit := ui.Text(c.Key("lit"), word.Text).FontSize(f).FontWeight(800).NoWrap().TextColor(white)
+				if blur > 0.3 {
+					lit.Blur(blur)
+				}
+			})
 		}
 		if glow > 0.01 {
 			// The glow: the word again, in light, blurred around it.

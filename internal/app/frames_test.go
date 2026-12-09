@@ -71,6 +71,14 @@ func TestPlaylistFrame(t *testing.T) {
 	tt := ui.NewTester(a.view, 1180, 780)
 	settled(tt)
 	saveFrame(t, dir, "playlist.png", tt.Image())
+	tt = ui.NewTester(a.view, 880, 780)
+	settled(tt)
+	if err := tt.Click("Search Playlist"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("slow")
+	settled(tt)
+	saveFrame(t, dir, "playlist-search.png", tt.Image())
 }
 
 // With MM_FRAMES set, saves Now Playing with lyrics following a song.

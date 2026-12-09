@@ -146,6 +146,59 @@ func TestReopenedLikedLoadsAnew(t *testing.T) {
 	}
 }
 
+// Reopening Saved Albums or refocusing its window picks up phone changes
+// even when there are already multiple pages in the desktop cache.
+func TestSavedAlbumsRefreshAfterExternalChange(t *testing.T) {
+	for _, refocus := range []bool{false, true} {
+		name := "reopen"
+		if refocus {
+			name = "refocus"
+		}
+		t.Run(name, func(t *testing.T) {
+			a := catalogApp()
+			ch := posts(a)
+			lib := a.library
+			lib.started, lib.mineAt = true, time.Now()
+			lib.savedAlbums = []music.Album{{ID: "8", Saved: true}, {ID: "20", Saved: true}}
+			lib.savedAlbumsPaged.loaded = true
+			lib.albums["8"].album.Album.Saved = true
+			asked := make(chan int, 2)
+			fake(a).savedAlbums = func(offset int) (*music.AlbumList, error) {
+				asked <- offset
+				if offset == 0 {
+					return &music.AlbumList{Albums: []music.Album{{ID: "21"}}, More: true}, nil
+				}
+				return &music.AlbumList{Albums: []music.Album{{ID: "20"}}}, nil
+			}
+			r := route{page: pageSavedAlbums, src: lib.id}
+			if refocus {
+				a.route = r
+				tt := ui.NewTester(a.view, 1200, 800)
+				tt.Frame()
+				tt.SetWindowActive(false)
+				tt.SetWindowActive(true)
+			} else {
+				a.open(r)
+			}
+			if lib.savedAlbums[0].ID != "8" {
+				t.Fatal("the existing albums disappeared during refresh")
+			}
+			for _, want := range []int{0, 1} {
+				if got := wait(t, asked, "the saved-albums request"); got != want {
+					t.Fatalf("asked for offset %d, want %d", got, want)
+				}
+			}
+			runPost(t, ch)
+			if len(lib.savedAlbums) != 2 || lib.savedAlbums[0].ID != "21" || lib.savedAlbums[1].ID != "20" {
+				t.Fatalf("saved albums = %+v, want the phone's list", lib.savedAlbums)
+			}
+			if lib.albums["8"].album.Album.Saved {
+				t.Fatal("an album removed on the phone is still marked saved")
+			}
+		})
+	}
+}
+
 // runPosts runs what's posted until nothing more comes for a while.
 func runPosts(ch chan func()) {
 	for {

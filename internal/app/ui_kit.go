@@ -77,6 +77,24 @@ func iconButton(c *ui.Context, icon *ui.SVG, size float32, color ui.Color, label
 	return b
 }
 
+func (a *app) backToTop(c *ui.Context, list *ui.ListState, bottom float32) {
+	if first, _ := list.Visible(); first <= 0 {
+		return
+	}
+	p := a.pal
+	label := T("Back to Top")
+	button := ui.ButtonBase(c.Key("back-to-top")).Absolute().Right(pagePad).Bottom(bottom+19).
+		Size(40, 40).Radius(20).Center().Label(label).Tooltip(label).Cursor(ui.CursorPointer).
+		Background(p.bg).Shadow(0, 3, 12, 0, p.cardShade)
+	if button.Hovered() {
+		button.Background(p.press)
+	}
+	button.Children(func() { ui.Icon(c, iconDown).Size(19, 19).Rotate(180).TextColor(p.text) })
+	if button.Clicked() {
+		list.ScrollTo(0, ui.Start)
+	}
+}
+
 // playButton is the icon button that plays and pauses, its icon turning
 // from one into the other.
 func playButton(c *ui.Context, playing bool, size float32, color ui.Color) ui.Element {

@@ -236,9 +236,10 @@ func (a *app) partitaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, h
 					rotate: (lineRandom(ws, 3) - 0.5) * 6,
 					scale:  row.scale,
 					drift:  (lineRandom(ws, 8) - 0.5) * 20,
+					width:  widths[i],
 				}
 			}
-			spaceWords(shapes, widths, f*0.1)
+			spaceWords(words, shapes, widths, f*0.1)
 			shapes[len(shapes)-1].margin = 0
 			shapes[len(shapes)-1].last = ri == len(rows)-1
 
@@ -403,11 +404,11 @@ func tiltPartView(c *ui.Context, words []lyrics.Word, part tiltPart, pos time.Du
 	since := float32((pos - (words[0].Start - tiltLead)).Seconds())
 	weight, spacing, gap, color, pulse := 400, float32(0.08), float32(0.25), white, float32(0.15)
 	in := ease(since / 0.55)
-	rise, scale, stagger := 20*(1-in), float32(1), float32(0.04)
+	rise, scale := 20*(1-in), float32(1)
 	if part.lean {
 		weight, spacing, gap, color, pulse = 300, 0.15, 0.35, accent, 0.18
 		in = ease(since / 0.6)
-		rise, scale, stagger = 24*(1-in), 0.92+0.08*in, 0.05
+		rise, scale = 24*(1-in), 0.92+0.08*in
 	} else if part.tail {
 		size *= 1.18
 	}
@@ -438,8 +439,8 @@ func tiltPartView(c *ui.Context, words []lyrics.Word, part tiltPart, pos time.Du
 				default:
 					swell = 0.25 * clamp01((t-d)/(d*1.2))
 				}
-				s := 1 + swell*pulse
-				shown := ease((since - float32(k)*stagger) / 0.5)
+				shown := ease(t / 0.12)
+				s := lerp(0.86, 1, shown) + swell*pulse
 				ch := ui.Text(c.Key([2]int{wi, i}), string(r)).FontSize(size).FontWeight(weight).NoWrap().
 					TextColor(color).MarginEnd(size*spacing).Opacity(shown).Scale(s, s)
 				if part.lean {

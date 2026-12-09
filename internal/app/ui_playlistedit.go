@@ -272,12 +272,21 @@ func (l *library) setPlaylistName(id, name string) {
 
 // addTo adds tr to the listener's playlist pid; a toast says how it went.
 func (a *app) addTo(lib *library, pid string, tr *music.Track) {
+	done := a.beginTrackEdit(lib, pid)
+	if done == nil {
+		return
+	}
 	id := tr.ID
 	go func() {
 		err := lib.src.AddToPlaylist(pid, []string{id})
 		a.post(func() {
+			done()
 			if err != nil {
-				a.actionFailed(lib, err, T("Couldn't add it to the playlist. Try again later."))
+				reason := music.Reason(err)
+				if reason == "" {
+					reason = T("Couldn't add it to the playlist. Try again later.")
+				}
+				a.actionFailed(lib, err, reason)
 				return
 			}
 			a.toast = T("Added to the playlist")
@@ -289,6 +298,10 @@ func (a *app) addTo(lib *library, pid string, tr *music.Track) {
 // removeFrom takes tr out of the listener's playlist pid, at once in the
 // app and then with its source, which may refuse: the song comes back then.
 func (a *app) removeFrom(lib *library, pid string, tr *music.Track) {
+	done := a.beginTrackEdit(lib, pid)
+	if done == nil {
+		return
+	}
 	id := tr.ID
 	pl := lib.playlists[pid]
 	var before []music.Track
@@ -300,6 +313,7 @@ func (a *app) removeFrom(lib *library, pid string, tr *music.Track) {
 	go func() {
 		err := lib.src.RemoveFromPlaylist(pid, []string{id})
 		a.post(func() {
+			done()
 			if err != nil {
 				if pl != nil && lib.playlists[pid] == pl {
 					pl.Tracks = before
@@ -314,44 +328,54 @@ func (a *app) removeFrom(lib *library, pid string, tr *music.Track) {
 	}()
 }
 
-// moveTrack moves tr up or down the listener's playlist pid, at once in the
-// app and then with its source, which may refuse: it goes back then.
-func (a *app) moveTrack(lib *library, pid string, tr *music.Track, by int) {
+// Playlist edits that overlap can change the indices seen by the source.
+func (a *app) beginTrackEdit(lib *library, pid string) func() {
+	edits := lib.editingTracks
+	if edits[pid] {
+		a.toast = T("Finishing the previous playlist change…")
+		return nil
+	}
+	edits[pid] = true
+	return func() { delete(edits, pid) }
+}
+
+// moveTrack inserts a track at its new index and rolls back if saving fails.
+func (a *app) moveTrack(lib *library, pid string, from, to int) {
 	pl := lib.playlists[pid]
-	if pl == nil {
+	if pl == nil || from < 0 || from >= len(pl.Tracks) || to < 0 || to >= len(pl.Tracks) || from == to {
 		return
 	}
-	from := slices.IndexFunc(pl.Tracks, func(t music.Track) bool { return t.ID == tr.ID })
-	to := from + by
-	if from < 0 || to < 0 || to >= len(pl.Tracks) {
+	done := a.beginTrackEdit(lib, pid)
+	if done == nil {
 		return
 	}
 	before := pl.Tracks
 	moved := slices.Clone(before)
-	moved[from], moved[to] = moved[to], moved[from]
-	pl.Tracks = moved
+	pl.Tracks = slices.Insert(slices.Delete(moved, from, from+1), to, before[from])
 	go func() {
 		err := lib.src.MovePlaylistTrack(pid, from, to)
 		a.post(func() {
-			if err != nil {
-				if lib.playlists[pid] == pl {
-					pl.Tracks = before
-				}
-				a.actionFailed(lib, err, T("Couldn't move the song. Try again later."))
+			done()
+			if lib.playlists[pid] != pl {
+				return
 			}
+			if err != nil {
+				pl.Tracks = before
+				a.actionFailed(lib, err, T("Couldn't move the song. Try again later."))
+				return
+			}
+			lib.plAt[pid] = time.Now()
 		})
 	}()
 }
 
 // playlistItems are the items of a song's menu that put it in the
-// listener's playlists, or take it out of pid or move it there, the one it is
-// listed in, if set.
+// listener's playlists, or take it out of pid, the playlist it is listed in.
 func (a *app) playlistItems(m *ui.Menu, tr *music.Track, pid string) {
 	lib := a.trackLib(tr)
 	if lib.signedOut() || !lib.can("addToPlaylist") && pid == "" {
 		return
 	}
-	mine := lib.playlists[pid]
 	editing := pid != "" && lib == a.library && a.editable(pid) != nil
 	if lib.can("addToPlaylist") {
 		m.Separator()
@@ -380,15 +404,6 @@ func (a *app) playlistItems(m *ui.Menu, tr *music.Track, pid string) {
 	}
 	if lib.can("removeFromPlaylist") && m.Item(T("Remove from Playlist")).Chosen() {
 		a.removeFrom(lib, pid, tr)
-	}
-	if lib.can("movePlaylistTrack") && mine != nil {
-		at := slices.IndexFunc(mine.Tracks, func(t music.Track) bool { return t.ID == tr.ID })
-		if at > 0 && m.Item(T("Move Up")).Chosen() {
-			a.moveTrack(lib, pid, tr, -1)
-		}
-		if at >= 0 && at+1 < len(mine.Tracks) && m.Item(T("Move Down")).Chosen() {
-			a.moveTrack(lib, pid, tr, 1)
-		}
 	}
 }
 

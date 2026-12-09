@@ -94,6 +94,10 @@ func (p *Plugin) Browse(page string) (*music.Browse, error) {
 	return &b, nil
 }
 
+func (p *Plugin) ImportChart(source, text string) error {
+	return p.call("importChart", map[string]string{"source": source, "text": text}, nil)
+}
+
 func (p *Plugin) Playlists() ([]music.Playlist, error) {
 	var ps []music.Playlist
 	if err := p.call("playlists", nil, &ps); err != nil {
@@ -202,6 +206,10 @@ func (p *Plugin) FollowArtist(id string, on bool) error {
 	return p.call("followArtist", map[string]any{"id": id, "on": on}, nil)
 }
 
+func (p *Plugin) FollowUser(id string, on bool) error {
+	return p.call("followUser", map[string]any{"id": id, "on": on}, nil)
+}
+
 func (p *Plugin) SaveAlbum(id string, on bool) error {
 	return p.call("saveAlbum", map[string]any{"id": id, "on": on}, nil)
 }
@@ -278,6 +286,26 @@ func (p *Plugin) AlbumComments(id string, offset int) (*music.CommentPage, error
 
 func (p *Plugin) LikeAlbumComment(albumID, commentID string, on bool) error {
 	return p.call("likeAlbumComment", map[string]any{"id": albumID, "commentId": commentID, "on": on}, nil)
+}
+
+func (p *Plugin) PlaylistComments(id string, offset int) (*music.CommentPage, error) {
+	var page music.CommentPage
+	if err := p.call("playlistComments", map[string]any{"id": id, "offset": offset}, &page); err != nil {
+		return nil, err
+	}
+	return &page, nil
+}
+
+func (p *Plugin) PostPlaylistComment(id, text, replyTo string) (*music.Comment, error) {
+	var cm music.Comment
+	if err := p.call("postPlaylistComment", map[string]string{"id": id, "text": text, "replyTo": replyTo}, &cm); err != nil {
+		return nil, err
+	}
+	return &cm, nil
+}
+
+func (p *Plugin) LikePlaylistComment(id, commentID string, on bool) error {
+	return p.call("likePlaylistComment", map[string]any{"id": id, "commentId": commentID, "on": on}, nil)
 }
 
 func (p *Plugin) LikeComment(trackID, commentID string, on bool) error {

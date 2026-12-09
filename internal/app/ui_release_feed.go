@@ -107,7 +107,7 @@ func (a *app) releaseFeed(c *ui.Context, lib *library, d *browseData) {
 			case i == 0:
 				ui.Column(c).PaddingX(12).Children(func() {
 					a.startMark(c)
-					a.browseHeader(c, d.page)
+					a.browseHeader(c, d.page, nil)
 				})
 			case i <= len(feed.Items):
 				a.releaseRow(c, lib, feed.Items[i-1])
@@ -129,19 +129,7 @@ func (a *app) releaseFeed(c *ui.Context, lib *library, d *browseData) {
 			}
 		}).Fill().Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(top, 0, bottom, 0)
 
-		if first > 0 {
-			label := T("Back to Top")
-			back := ui.ButtonBase(c.Key("back-to-top")).Absolute().Right(pagePad).Bottom(bottom+19).
-				Size(40, 40).Radius(20).Center().Label(label).Tooltip(label).Cursor(ui.CursorPointer).
-				Background(p.bg).Shadow(0, 3, 12, 0, p.cardShade)
-			if back.Hovered() {
-				back.Background(p.press)
-			}
-			back.Children(func() { ui.Icon(c, iconDown).Size(19, 19).Rotate(180).TextColor(p.text) })
-			if back.Clicked() {
-				state.list.ScrollTo(0, ui.Start)
-			}
-		}
+		a.backToTop(c, &state.list, bottom)
 	})
 }
 

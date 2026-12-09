@@ -20,11 +20,12 @@ type Artist struct {
 }
 
 type Album struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	ImageURL string   `json:"imageUrl,omitempty"`
-	Artists  []Artist `json:"artists,omitempty"`
-	Released string   `json:"released,omitempty"` // as the source has it, such as 2024-03-01
+	TrackCount int      `json:"trackCount,omitempty"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	ImageURL   string   `json:"imageUrl,omitempty"`
+	Artists    []Artist `json:"artists,omitempty"`
+	Released   string   `json:"released,omitempty"` // as the source has it, such as 2024-03-01
 	// Saved says the listener saved it, for a source with saveAlbum.
 	Saved bool `json:"saved,omitempty"`
 }
@@ -67,6 +68,7 @@ type Playlist struct {
 	ImageURL    string  `json:"imageUrl,omitempty"`
 	Description string  `json:"description,omitempty"`
 	Owner       string  `json:"owner,omitempty"`
+	OwnerPage   string  `json:"ownerPage,omitempty"`
 	TrackCount  int     `json:"trackCount,omitempty"`
 	Mine        bool    `json:"mine,omitempty"`  // the listener's own
 	Saved       bool    `json:"saved,omitempty"` // saved from someone else
@@ -170,14 +172,15 @@ type Station struct {
 
 // Comment is what a listener said of a track.
 type Comment struct {
-	AuthorID  string `json:"authorId,omitempty"`
-	ID        string `json:"id"`
-	Author    string `json:"author"`
-	AvatarURL string `json:"avatarUrl,omitempty"`
-	Text      string `json:"text"`
-	Time      int64  `json:"time,omitempty"` // milliseconds since 1970
-	Likes     int    `json:"likes,omitempty"`
-	Liked     bool   `json:"liked,omitempty"`
+	AuthorID   string `json:"authorId,omitempty"`
+	AuthorPage string `json:"authorPage,omitempty"`
+	ID         string `json:"id"`
+	Author     string `json:"author"`
+	AvatarURL  string `json:"avatarUrl,omitempty"`
+	Text       string `json:"text"`
+	Time       int64  `json:"time,omitempty"` // milliseconds since 1970
+	Likes      int    `json:"likes,omitempty"`
+	Liked      bool   `json:"liked,omitempty"`
 }
 
 // AlbumCommentSource is implemented by sources that provide album comments.
@@ -192,6 +195,13 @@ type AlbumCommentWriter interface {
 // AlbumCommentLiker is an optional capability of sources with album comments.
 type AlbumCommentLiker interface {
 	LikeAlbumComment(albumID, commentID string, on bool) error
+}
+
+// PlaylistCommentSource is implemented by sources with playlist comment APIs.
+type PlaylistCommentSource interface {
+	PlaylistComments(id string, offset int) (*CommentPage, error)
+	PostPlaylistComment(id, text, replyTo string) (*Comment, error)
+	LikePlaylistComment(id, commentID string, on bool) error
 }
 
 // TrackCommentReplier is an optional capability of sources with track comments.
@@ -214,6 +224,7 @@ type CommentPage struct {
 // Browse is a page a source makes up itself, of sections it chooses: what its
 // Home shows, and any other opened from a Link, a MorePage or its Navigation.
 type Browse struct {
+	AlbumID  string `json:"albumId,omitempty"`
 	Title    string `json:"title,omitempty"`
 	Subtitle string `json:"subtitle,omitempty"`
 	// ImageURL is a picture of whom the page is about, such as a listener's
@@ -223,6 +234,22 @@ type Browse struct {
 	Description string       `json:"description,omitempty"`
 	Sections    []Section    `json:"sections,omitempty"`
 	Releases    *ReleaseFeed `json:"releases,omitempty"`
+	User        *BrowseUser  `json:"user,omitempty"`
+	ChartImport string       `json:"chartImport,omitempty"`
+}
+
+type ChartImporter interface {
+	ImportChart(source, text string) error
+}
+
+// BrowseUser identifies a user the listener can follow from this page.
+type BrowseUser struct {
+	ID        string `json:"id"`
+	Following bool   `json:"following"`
+}
+
+type UserFollower interface {
+	FollowUser(id string, on bool) error
 }
 
 // ReleaseFeed lists recent releases in the source's order and can append an older page.
@@ -251,6 +278,7 @@ type Section struct {
 	Shows     []Show     `json:"shows,omitempty"`
 	Stations  []Station  `json:"stations,omitempty"`
 	Links     []Link     `json:"links,omitempty"`
+	LinkList  bool       `json:"linkList,omitempty"`
 	// MorePage is the Browse page with the rest of it, if there is one.
 	MorePage string `json:"morePage,omitempty"`
 	// Empty is what the section says while it holds nothing, such as "No
@@ -265,12 +293,15 @@ type Section struct {
 	Subtitle string `json:"subtitle,omitempty"`
 }
 
-// Link opens another Browse page.
+// Link opens another Browse page or an HTTPS address in the browser.
 type Link struct {
-	Title    string `json:"title"`
-	Subtitle string `json:"subtitle,omitempty"`
-	ImageURL string `json:"imageUrl,omitempty"`
-	Page     string `json:"page"`
+	Title      string `json:"title"`
+	Subtitle   string `json:"subtitle,omitempty"`
+	ImageURL   string `json:"imageUrl,omitempty"`
+	Page       string `json:"page,omitempty"`
+	URL        string `json:"url,omitempty"`
+	ChartCover string `json:"chartCover,omitempty"`
+	Rank       int    `json:"rank,omitempty"`
 }
 
 // NavItem is an entry of the sidebar: a Browse page of the source's own, by

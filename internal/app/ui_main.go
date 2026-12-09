@@ -37,7 +37,7 @@ func (a *app) view(c *ui.Context) {
 		c.Root().Background(ui.Transparent)
 	}
 	root := ui.Box(c).Fill()
-	if !c.Focused(a.searchBox) {
+	if !c.Focused(a.searchBox) && !c.Focused(a.playlistSearchBox) {
 		// Space plays and pauses wherever the focus is, as in Music. On
 		// the container around everything, it comes before a button the
 		// pointer focused, which would take Space as a click; on the
@@ -132,6 +132,9 @@ func (a *app) open(r route) {
 		r.src = a.route.src
 	}
 	if r == a.route {
+		if r.page == pageSavedAlbums {
+			a.load(r)
+		}
 		return
 	}
 	a.saveScroll()
@@ -151,6 +154,11 @@ func (a *app) show(r route) {
 		// Its source went away since: the active one's Home instead.
 		r = route{page: pageHome, src: a.library.id}
 		lib = a.library
+	}
+	if r.page == pageBrowse {
+		if d := lib.browses[r.id]; d != nil && d.page != nil && d.page.AlbumID != "" {
+			r = route{page: pageAlbum, src: r.src, id: d.page.AlbumID}
+		}
 	}
 	a.activate(lib)
 	a.route = r
@@ -190,9 +198,7 @@ func (a *app) load(r route) {
 			a.freshenLiked(lib)
 		}
 	case pageSavedAlbums:
-		if !lib.savedAlbumsPaged.loaded {
-			a.loadSavedAlbums(lib)
-		}
+		a.loadSavedAlbums(lib, lib.savedAlbumsPaged.loaded)
 	case pageBrowse:
 		a.loadBrowse(lib, r.id, false)
 	case pageSection:
@@ -412,6 +418,7 @@ func (a *app) content(c *ui.Context) {
 	// its header, opens it as the list builds.
 	if a.scrolled != a.route {
 		a.trackList = ui.ListState{}
+		a.playlistSearchOpen, a.playlistQuery, a.playlistSearchBox = false, "", ui.Handle{}
 		if a.restoreScroll {
 			a.pageScroll = a.scrolls[a.route]
 			a.restoreScroll = false
@@ -543,7 +550,7 @@ func (a *app) loadPlaylist(lib *library, id string, thenPlay bool) {
 		if thenPlay {
 			a.pl.PlayQueue(pl.Tracks, firstPlayable(pl.Tracks))
 		}
-		if !lib.freshPl[id] && time.Since(lib.plAt[id]) > listsFresh {
+		if !lib.freshPl[id] && !lib.editingTracks[id] && time.Since(lib.plAt[id]) > listsFresh {
 			a.freshenPlaylist(lib, id)
 		}
 		return
@@ -609,7 +616,7 @@ func (a *app) freshen() {
 	if time.Since(lib.mineAt) > listsFresh {
 		a.loadMine(lib)
 	}
-	if r := a.route; r.src == lib.id && (r.page == pagePlaylist || r.page == pageLiked) {
+	if r := a.route; r.src == lib.id && (r.page == pagePlaylist || r.page == pageLiked || r.page == pageSavedAlbums) {
 		a.load(r)
 	}
 }

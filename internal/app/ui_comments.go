@@ -336,7 +336,7 @@ func (a *app) commentRow(c *ui.Context, cm *music.Comment, now time.Time, canRep
 	ui.Row(c).Padding(12).Gap(12).Radius(12).AlignItems(ui.Start).Children(func() {
 		a.avatar(c, cm.AvatarURL, 34, white.Alpha(0.1))
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(6).Children(func() {
-			ui.Text(c, cm.Author).FontSize(13).FontWeight(600).TextColor(white.Alpha(0.6)).SingleLine().Shrink(1).MinWidth(0)
+			a.commentAuthor(c, a.comments.lib, cm, white.Alpha(0.6), white)
 			ui.Text(c, cm.Text).FontSize(15).LineHeight(1.55).TextColor(white.Alpha(0.92))
 			ui.Row(c.Key("comment-meta")).Gap(6).AlignItems(ui.Center).Children(func() {
 				if cm.Time > 0 {
@@ -359,6 +359,16 @@ func (a *app) commentRow(c *ui.Context, cm *music.Comment, now time.Time, canRep
 				}
 			})
 		})
+	})
+}
+
+func (a *app) commentAuthor(c *ui.Context, lib *library, cm *music.Comment, color, hover ui.Color) {
+	ui.RichText(c).FontSize(13).FontWeight(600).TextColor(color).SingleLine().Children(func() {
+		if cm.AuthorPage != "" && lib.can("browse") {
+			a.link(c.Key("author"), cm.Author, color, hover, route{page: pageBrowse, src: lib.id, id: cm.AuthorPage})
+		} else {
+			ui.Text(c, cm.Author)
+		}
 	})
 }
 
@@ -437,4 +447,161 @@ func setCommentLiked(cm *music.Comment, on bool) {
 	} else {
 		cm.Likes = max(cm.Likes-1, 0)
 	}
+}
+
+// collectionCommentState is shared by album and playlist discussions.
+type collectionCommentState struct {
+	comments      []music.Comment
+	commentsPaged paged
+	commentsTotal *int
+	commentOffset int
+	commentComposer
+	likesPending map[string]bool
+}
+
+type collectionCommentActions struct {
+	load func(string, int) (*music.CommentPage, error)
+	post func(string, string, string) (*music.Comment, error)
+	like func(string, string, bool) error
+}
+
+func (a *app) collectionComments(c *ui.Context, lib *library, id string, d *collectionCommentState, actions collectionCommentActions) {
+	if actions.post != nil {
+		p := a.pal
+		ui.Column(c.Key("composer")).PaddingX(pagePad - 12).Children(func() {
+			commentBox(c, &d.commentComposer, p.text, p.muted, p.hover.Over(p.bg), d.commentsPaged.loading, func(text, replyID string) {
+				a.postCollectionComment(lib, d, actions, id, text, replyID)
+			})
+		})
+	}
+	a.collectionScroll(c.Key("comment-scroll"), func() {
+		a.collectionCommentList(c.Key("comment-list"), lib, d, id, actions)
+	})
+}
+
+func (a *app) collectionDescription(c *ui.Context, text, empty string) {
+	a.collectionScroll(c.Key("details-scroll"), func() {
+		if text = strings.TrimSpace(text); text != "" {
+			ui.Text(c, text).FontSize(14).LineHeight(1.5).TextColor(a.pal.muted).Selectable()
+		} else {
+			a.empty(c, empty)
+		}
+	})
+}
+
+func (a *app) collectionScroll(c *ui.Context, contents func()) {
+	_, bottom := a.insets(c)
+	ui.Scroll(c).TrackScroll(&a.pageScroll).Grow(1).MinHeight(0).
+		Padding(0, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(0, 0, bottom, 0).Children(func() {
+		contents()
+		a.endMark(c)
+	})
+}
+
+func (a *app) collectionCommentList(c *ui.Context, lib *library, d *collectionCommentState, id string, actions collectionCommentActions) {
+	pg := &d.commentsPaged
+	next := func() {
+		if d.posting {
+			return
+		}
+		pg.loading, pg.err = true, ""
+		offset := d.commentOffset
+		go func() {
+			page, err := answered(actions.load(id, offset))
+			a.post(func() {
+				pg.loading = false
+				if err != nil {
+					pg.err = a.problem(lib, err, T("Couldn't load comments"))
+					return
+				}
+				d.commentOffset += len(page.Comments)
+				seen := make(map[string]bool, len(d.comments))
+				for _, cm := range d.comments {
+					seen[cm.ID] = true
+				}
+				for _, cm := range page.Comments {
+					if !seen[cm.ID] {
+						d.comments = append(d.comments, cm)
+						seen[cm.ID] = true
+					}
+				}
+				total := max(page.Total, len(d.comments))
+				d.commentsTotal = &total
+				pg.loaded, pg.more = true, page.More && len(page.Comments) > 0
+			})
+		}()
+	}
+	if !pg.loaded && !pg.loading && pg.err == "" {
+		next()
+	}
+	for i := range d.comments {
+		cm := &d.comments[i]
+		a.collectionCommentRow(c.Key(cm.ID), lib, d, id, cm, actions)
+	}
+	if pg.loading || pg.err != "" || pg.more {
+		// Each page moves the footer. Wait for its new bounds before fetching again.
+		footer := ui.Box(c.Key(d.commentOffset)).Children(func() { a.pageFoot(c, pg, next) })
+		if pg.more && !pg.loading && pg.err == "" && footer.Bounds().W == 0 {
+			c.AnimationFrame()
+		}
+	} else if pg.loaded && len(d.comments) == 0 {
+		a.empty(c, T("No comments yet"))
+	}
+}
+
+func (a *app) collectionCommentRow(c *ui.Context, lib *library, d *collectionCommentState, id string, cm *music.Comment, actions collectionCommentActions) {
+	p := a.pal
+	ui.Row(c).Gap(14).Padding(16, 0, 10, 0).BorderWidth(0, 0, 1, 0).BorderColor(p.hairline).AlignItems(ui.Start).Children(func() {
+		a.avatar(c.Key("avatar"), cm.AvatarURL, 36, p.hover.Over(p.bg))
+		ui.Column(c.Key("body")).Grow(1).Shrink(1).MinWidth(0).Gap(6).Children(func() {
+			a.commentAuthor(c, lib, cm, p.text, p.accent)
+			ui.Text(c, cm.Text).FontSize(15).LineHeight(1.5).TextColor(p.text)
+			ui.Row(c.Key("meta")).Gap(6).AlignItems(ui.Center).Children(func() {
+				if cm.Time > 0 {
+					ui.Text(c, i18n.Date(time.UnixMilli(cm.Time).Local())).FontSize(12).TextColor(p.muted)
+				}
+				ui.Spacer(c)
+				if a.commentLike(c.Key("like"), cm, p.muted, actions.like != nil, d.likesPending[cm.ID]) {
+					commentID := cm.ID
+					a.toggleCommentLike(lib, cm, &d.likesPending,
+						func() *music.Comment { return findComment(d.comments, commentID) },
+						func(on bool) error { return actions.like(id, commentID, on) })
+				}
+				if actions.post != nil {
+					a.commentReplyButton(c.Key("reply"), lib, &d.commentComposer, cm, p.muted)
+				}
+			})
+		})
+	})
+}
+
+func (a *app) postCollectionComment(lib *library, d *collectionCommentState, actions collectionCommentActions, id, text, replyID string) {
+	if lib.signedOut() {
+		a.promptSignIn(lib)
+		return
+	}
+	d.posting = true
+	origin := a.route
+	go func() {
+		cm, err := answered(actions.post(id, text, replyID))
+		a.post(func() {
+			d.posting = false
+			if err != nil {
+				a.actionFailed(lib, err, T("Couldn't post your comment. Try again later."))
+				return
+			}
+			d.sent(replyID)
+			if findComment(d.comments, cm.ID) == nil {
+				d.comments = slices.Insert(d.comments, 0, *cm)
+				total := len(d.comments)
+				if d.commentsTotal != nil {
+					total = max(total, *d.commentsTotal+1)
+				}
+				d.commentsTotal = &total
+			}
+			if a.route == origin {
+				a.pageScroll.ScrollTo(0, 0, ui.Animation{})
+			}
+		})
+	}()
 }

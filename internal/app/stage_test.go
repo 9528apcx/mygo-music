@@ -1,6 +1,7 @@
 package app
 
 import (
+	"image"
 	"testing"
 	"time"
 
@@ -85,6 +86,45 @@ func TestTimedLyricsReachTheStage(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Errorf("no %q on the stage: %q", want, tt.Texts())
 		}
+	}
+}
+
+// A later character in Tilt stays invisible until its own singing time, even after seeking back.
+func TestTiltRevealsAtCharacterTiming(t *testing.T) {
+	pos := 3200 * time.Millisecond
+	line := []lyrics.Word{
+		{Text: "I ", Start: time.Second, End: 1500 * time.Millisecond},
+		{Text: "字", Start: 3 * time.Second, End: 4 * time.Second},
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(ui.RGB(0, 0, 0)).Children(func() {
+			tiltPartView(c, line, tiltPart{}, pos, 80, white, false, true)
+		})
+	}, 320, 160)
+	tt.Frame()
+	box, ok := tt.Find("字")
+	if !ok {
+		t.Fatal("could not locate the second character")
+	}
+	region := image.Rect(int(box.X+box.W/3), int(box.Y), int(box.X+box.W), int(box.Y+box.H))
+	isDrawn := func() bool {
+		img := tt.Image()
+		for y := region.Min.Y; y < region.Max.Y; y++ {
+			for x := region.Min.X; x < region.Max.X; x++ {
+				if img.RGBAAt(x, y).R > 25 {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if !isDrawn() {
+		t.Fatal("character did not appear after its time")
+	}
+	pos = 2900 * time.Millisecond
+	tt.Frame()
+	if isDrawn() {
+		t.Fatal("character was visible before its time")
 	}
 }
 

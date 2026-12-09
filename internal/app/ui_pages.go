@@ -191,10 +191,18 @@ func (a *app) coverCard(c *ui.Context, name, cover, sub string, play func()) boo
 // coverCardWith is a card that shows icon if there's no cover to show, as a
 // source needn't have one.
 func (a *app) coverCardWith(c *ui.Context, name, cover string, icon *ui.SVG, sub string, play func()) bool {
+	return a.coverCardArt(c, name, cover, icon, sub, play, nil, false)
+}
+
+func (a *app) coverCardArt(c *ui.Context, name, cover string, icon *ui.SVG, sub string, play func(), overlay func(*ui.Context), titleOnCover bool) bool {
 	p := a.pal
 	// From the top: a grid stretches the cards of a row as tall as the
 	// tallest, whose name or line under it takes two lines.
-	card := ui.ButtonBase(c).Column().Gap(10).AlignItems(ui.Stretch).Justify(ui.Start).FocusRing(false).Label(name)
+	label := name
+	if overlay != nil && sub != "" {
+		label += " · " + sub
+	}
+	card := ui.ButtonBase(c).Column().Gap(10).AlignItems(ui.Stretch).Justify(ui.Start).FocusRing(overlay != nil).Label(label)
 	hovered := card.Hovered()
 	card.Children(func() {
 		art := ui.Box(c).AspectRatio(1).Radius(10)
@@ -209,17 +217,27 @@ func (a *app) coverCardWith(c *ui.Context, name, cover string, icon *ui.SVG, sub
 		art.Children(func() {
 			a.coverFill(c, cover, 400, 10)
 			if cover == "" {
-				ui.Row(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, icon).Size(40, 40).TextColor(p.faint)
-				})
+				if icon != nil {
+					ui.Row(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, icon).Size(40, 40).TextColor(p.faint)
+					})
+				}
+			}
+			if overlay != nil {
+				overlay(c.Key("cover-detail"))
 			}
 			if play != nil {
 				a.coverPlayButton(c, hovered, play)
 			}
 		})
-		ui.Text(c, name).FontSize(13).FontWeight(500).MaxLines(2).LineHeight(1.35)
+		if !titleOnCover {
+			ui.Text(c, name).FontSize(13).FontWeight(500).MaxLines(2).LineHeight(1.35)
+		}
 		if sub != "" {
-			ui.Text(c, sub).FontSize(12).TextColor(p.muted).SingleLine().Margin(-6, 0, 0, 0)
+			text := ui.Text(c, sub).FontSize(12).TextColor(p.muted).SingleLine()
+			if !titleOnCover {
+				text.Margin(-6, 0, 0, 0)
+			}
 		}
 	})
 	return card.Clicked()
@@ -258,6 +276,11 @@ func (a *app) coverPlayButton(c *ui.Context, shown bool, play func()) {
 	}
 }
 
+type playlistPageState struct {
+	tab int
+	collectionCommentState
+}
+
 func (a *app) playlistPage(c *ui.Context) {
 	id := a.route.id
 	pl := a.playlists[id]
@@ -270,7 +293,75 @@ func (a *app) playlistPage(c *ui.Context) {
 		a.trackSkeleton(c, s, true, func(c *ui.Context) { a.playlistHeaderSkeleton(c, s) })
 		return
 	}
-	a.trackRows(c, pl.Tracks, true, func(c *ui.Context) { a.playlistHeader(c, pl) })
+	lib := a.library
+	d := lib.playlistTabs[id]
+	if d == nil {
+		d = &playlistPageState{}
+		lib.playlistTabs[id] = d
+	}
+	source, ok := lib.src.(music.PlaylistCommentSource)
+	hasComments := ok && lib.src.Can("playlistComments")
+	if !hasComments && d.tab == collectionDiscussion {
+		d.tab = collectionSongs
+	}
+	header := func(c *ui.Context) {
+		a.playlistHeader(c, pl)
+		a.collectionTabs(c.Key("tabs"), &d.tab, len(pl.Tracks), d.commentsTotal, hasComments, T("Playlist Details"))
+	}
+	if d.tab == collectionSongs {
+		a.playlistSearch(c)
+		a.trackRows(c, pl.Tracks, true, header)
+		return
+	}
+	top, _ := a.insets(c)
+	ui.Column(c).Grow(1).MinHeight(0).Padding(top+pageGap, 0, 0, 0).Children(func() {
+		ui.Column(c.Key("playlist-header")).PaddingX(pagePad - 12).Children(func() { header(c) })
+		if d.tab == collectionDiscussion {
+			actions := collectionCommentActions{load: source.PlaylistComments}
+			if lib.src.Can("postPlaylistComment") {
+				actions.post = source.PostPlaylistComment
+			}
+			if lib.src.Can("likePlaylistComment") {
+				actions.like = source.LikePlaylistComment
+			}
+			a.collectionComments(c, lib, id, &d.collectionCommentState, actions)
+		} else {
+			a.collectionDescription(c, pl.Description, T("No playlist description"))
+		}
+	})
+}
+
+func (a *app) playlistSearch(c *ui.Context) {
+	right := max(32, c.TitleBar().Right+12)
+	p := a.pal
+	ui.Row(c.Key("playlist-search-bar")).Absolute().ZIndex(1).Top(0).Right(right).
+		Height(topBar(c)).AlignItems(ui.Center).Gap(6).Reverse().Children(func() {
+		icon, label := iconSearch, T("Search Playlist")
+		if a.playlistSearchOpen {
+			icon, label = iconX, T("Close Playlist Search")
+		}
+		button := iconButton(c.Key("toggle"), icon, 16, p.muted, label).
+			Tooltip(label).Expanded(a.playlistSearchOpen)
+		toggle := button.Clicked()
+		if !a.playlistSearchOpen {
+			if toggle {
+				a.playlistSearchOpen = true
+				c.AnimationFrame()
+			}
+			return
+		}
+		field := ui.TextInput(c.Key("query"), &a.playlistQuery).Bind(&a.playlistSearchBox).
+			Width(220).Height(30).FontSize(13).Label(T("Search Playlist")).
+			Placeholder(T("Search Playlist")).AutoFocus()
+		if toggle || field.Shortcut(0, ui.KeyEscape) {
+			a.playlistSearchOpen, a.playlistQuery = false, ""
+			a.trackList.ScrollTo(0, ui.Start)
+			button.Focus(ui.FocusOptions{PreventScroll: true})
+			c.AnimationFrame()
+		} else if field.Changed() {
+			a.trackList.ScrollTo(0, ui.Start)
+		}
+	})
 }
 
 func (a *app) playlistHeader(c *ui.Context, pl *music.Playlist) {
@@ -282,16 +373,21 @@ func (a *app) playlistHeader(c *ui.Context, pl *music.Playlist) {
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
 			ui.Text(c, T("Playlist")).FontSize(12).FontWeight(600).TextColor(p.accent)
 			ui.Text(c, pl.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2)
-			var meta []string
-			if pl.Owner != "" {
-				meta = append(meta, pl.Owner)
-			}
-			meta = append(meta, i18n.Songs(len(pl.Tracks)))
-			ui.Text(c, strings.Join(meta, " · ")).FontSize(13).TextColor(p.muted)
+			ui.RichText(c).FontSize(13).TextColor(p.muted).Children(func() {
+				if pl.Owner != "" {
+					if pl.OwnerPage != "" && a.can("browse") {
+						a.link(c.Key("owner"), pl.Owner, p.muted, p.text, route{page: pageBrowse, id: pl.OwnerPage})
+					} else {
+						ui.Text(c, pl.Owner)
+					}
+					ui.Text(c, " · ")
+				}
+				ui.Text(c, i18n.Songs(len(pl.Tracks)))
+			})
 			if d := strings.TrimSpace(pl.Description); d != "" {
 				ui.Text(c, strings.ReplaceAll(d, "\n", " ")).FontSize(12.5).TextColor(p.muted).MaxLines(2).LineHeight(1.45).Margin(2, 0, 0, 0)
 			}
-			ui.Row(c).Gap(10).Margin(10, 0, 0, 0).Children(func() {
+			ui.Row(c).Wrap().Gap(10).Margin(10, 0, 0, 0).Children(func() {
 				a.playButtons(c, pl.Tracks)
 				if a.savable(pl) {
 					icon, label := iconPlus, TC("Save", "library")
@@ -447,7 +543,43 @@ func (a *app) trackRows(c *ui.Context, tracks []music.Track, covers bool, header
 	if header == nil {
 		first, padTop, top = 0, 0, 0
 	}
-	rows := len(tracks) + first + len(footer)
+	count := len(tracks)
+	query := strings.ToLower(strings.TrimSpace(a.playlistQuery))
+	filtered := pid != "" && query != ""
+	var matches []int
+	if filtered {
+		for i, tr := range tracks {
+			if strings.Contains(strings.ToLower(tr.Name), query) ||
+				strings.Contains(strings.ToLower(tr.ArtistNames()), query) ||
+				strings.Contains(strings.ToLower(tr.Album.Name), query) {
+				matches = append(matches, i)
+			}
+		}
+		count = len(matches)
+		if count == 0 {
+			footer = append(footer, func(c *ui.Context) { a.empty(c, T("No matching songs")) })
+		}
+	}
+	lib := a.library
+	reorder := pid != "" && !filtered && len(tracks) > 1 && !lib.signedOut() &&
+		lib.can("movePlaylistTrack") && a.editable(pid) != nil &&
+		!lib.editingTracks[pid] && !lib.freshPl[pid]
+	a.trackList.Reorder = nil
+	if reorder {
+		a.trackList.Reorder = func(rows []int, before int) {
+			from := rows[0] - first
+			if before < first {
+				return
+			}
+			// The list reports a slot before the dragged row is removed.
+			to := before - first
+			if to > from {
+				to--
+			}
+			a.moveTrack(lib, pid, from, to)
+		}
+	}
+	rows := count + first + len(footer)
 	ui.List(c.Key(a.route), &a.trackList, rows, func(i int) {
 		if i < first {
 			ui.Column(c).Children(func() {
@@ -459,12 +591,27 @@ func (a *app) trackRows(c *ui.Context, tracks []music.Track, covers bool, header
 		if i == rows-1 {
 			defer a.endMark(c)
 		}
-		if i-first >= len(tracks) {
-			footer[i-first-len(tracks)](c)
+		if i-first >= count {
+			footer[i-first-count](c)
 			return
 		}
-		a.trackRow(c, tracks, i-first, covers, pid)
+		index := i - first
+		if filtered {
+			index = matches[index]
+		}
+		row := a.trackRow(c, tracks, index, covers, pid)
+		if reorder {
+			if index > 0 && row.Shortcut(ui.Alt, ui.KeyUp) {
+				a.moveTrack(lib, pid, index, index-1)
+			}
+			if index+1 < len(tracks) && row.Shortcut(ui.Alt, ui.KeyDown) {
+				a.moveTrack(lib, pid, index, index+1)
+			}
+		}
 	}).Grow(1).Padding(padTop, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(top, 0, bottom, 0)
+	if pid != "" {
+		a.backToTop(c, &a.trackList, bottom)
+	}
 }
 
 // sameTrack reports whether two tracks are one: IDs are their source's.
@@ -474,7 +621,7 @@ func sameTrack(x, y *music.Track) bool {
 
 // trackRow is a row of the list tracks, its track i, which plays the list from
 // there as it's clicked.
-func (a *app) trackRow(c *ui.Context, tracks []music.Track, i int, covers bool, pid string) {
+func (a *app) trackRow(c *ui.Context, tracks []music.Track, i int, covers bool, pid string) ui.Element {
 	p := a.pal
 	tr := &tracks[i]
 	w, _ := c.Size()
@@ -539,6 +686,7 @@ func (a *app) trackRow(c *ui.Context, tracks []music.Track, i int, covers bool, 
 	if row.Clicked() && !tr.Unavailable {
 		a.pl.PlayTrack(tracks, i)
 	}
+	return row
 }
 
 // nowPlayingBars dance in the row of the track playing.

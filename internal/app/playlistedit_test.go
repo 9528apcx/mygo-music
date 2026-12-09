@@ -53,6 +53,19 @@ func TestAddSongToPlaylist(t *testing.T) {
 	}
 }
 
+// Adding a song that is already present tells the listener why nothing changed.
+func TestAddSongReportsAlreadyInPlaylist(t *testing.T) {
+	a := editTestApp()
+	ch := posts(a)
+	reason := "This song is already in the playlist"
+	fake(a).addTo = func(string, []string) error { return music.Fail(music.ErrUnavailable, reason) }
+	a.addTo(a.library, "11", &a.playlists["10"].Tracks[0])
+	runPost(t, ch)
+	if a.toast != reason {
+		t.Fatalf("add result = %q, want %q", a.toast, reason)
+	}
+}
+
 // Removing a song from the listener's playlist takes its row away at once,
 // and asks the source to take it out.
 func TestRemoveSongFromPlaylist(t *testing.T) {
@@ -255,51 +268,37 @@ func TestCancelDeletingPlaylist(t *testing.T) {
 	}
 }
 
-// Move Up and Move Down in a song's menu move it at once and ask the source
-// to, and aren't offered at the end they can't go past.
+// Dragging a song past several rows inserts it there without starting playback.
 func TestMoveSongInPlaylist(t *testing.T) {
 	type move struct {
 		id       string
 		from, to int
 	}
-	calls := make(chan move, 2)
+	calls := make(chan move, 1)
 	a := editTestApp()
+	ch := posts(a)
+	pl := a.playlists["10"]
+	pl.Tracks = append(pl.Tracks, song("3", "第三首"), song("4", "第四首"))
 	fake(a).move = func(id string, from, to int) error { calls <- move{id, from, to}; return nil }
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
-	first := func() string { return a.playlists["10"].Tracks[0].ID }
 
-	if err := tt.RightClick("宝船"); err != nil {
-		t.Fatal(err)
+	dragPlaylistSong(t, tt, "第四首", "一张相片", 0.25)
+	for i, track := range pl.Tracks {
+		if track.ID != []string{"4", "1", "2", "3"}[i] {
+			t.Fatalf("row %d has song %s", i, track.ID)
+		}
 	}
-	if err := tt.ChooseMenuItem("Move Down"); err == nil {
-		t.Error("offered to move the last song down")
-	}
-	if err := tt.ChooseMenuItem("Move Up"); err != nil {
-		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
-	}
-	if first() != "2" {
-		t.Fatalf("moved up, the first is %s", first())
-	}
-	if got := wait(t, calls, "the move up"); got != (move{"10", 1, 0}) {
+	if got := wait(t, calls, "the move"); got != (move{"10", 3, 0}) {
 		t.Errorf("asked the source for %+v", got)
 	}
-	tt.Frame()
-
-	if err := tt.RightClick("宝船"); err != nil {
-		t.Fatal(err)
+	dragPlaylistSong(t, tt, "第四首", "第三首", 0.75)
+	if pl.Tracks[0].ID != "4" {
+		t.Fatal("an overlapping move changed the order before the first one was saved")
 	}
-	if err := tt.ChooseMenuItem("Move Up"); err == nil {
-		t.Error("offered to move the first song up")
-	}
-	if err := tt.ChooseMenuItem("Move Down"); err != nil {
-		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
-	}
-	if first() != "1" {
-		t.Fatalf("moved down, the first is %s", first())
-	}
-	if got := wait(t, calls, "the move down"); got != (move{"10", 0, 1}) {
-		t.Errorf("asked the source for %+v", got)
+	runPost(t, ch)
+	if a.pl.Current() != nil {
+		t.Error("dragging started playback")
 	}
 }
 
@@ -311,12 +310,7 @@ func TestMoveSongGoesBack(t *testing.T) {
 	fake(a).move = func(string, int, int) error { return errors.New("offline") }
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
-	if err := tt.RightClick("宝船"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.ChooseMenuItem("Move Up"); err != nil {
-		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
-	}
+	dragPlaylistSong(t, tt, "一张相片", "宝船", 0.75)
 	if a.playlists["10"].Tracks[0].ID != "2" {
 		t.Fatal("not moved at once")
 	}
@@ -324,6 +318,47 @@ func TestMoveSongGoesBack(t *testing.T) {
 	if a.playlists["10"].Tracks[0].ID != "1" || a.toast == "" {
 		t.Errorf("the first is %s, toast %q", a.playlists["10"].Tracks[0].ID, a.toast)
 	}
+}
+
+// Tracks on a fixed playlist stay put even if the source can move other songs.
+func TestFixedPlaylistDoesNotReorder(t *testing.T) {
+	a := editTestApp()
+	a.mine[0].Fixed = true
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	dragPlaylistSong(t, tt, "宝船", "一张相片", 0.25)
+	if a.playlists["10"].Tracks[0].ID != "1" {
+		t.Fatal("a song on the fixed playlist moved")
+	}
+}
+
+// A focused song can still be reordered using the keyboard.
+func TestPlaylistReorderWithKeyboard(t *testing.T) {
+	a := editTestApp()
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	if err := tt.Click("宝船"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Alt, ui.KeyUp)
+	if a.playlists["10"].Tracks[0].ID != "2" {
+		t.Fatal("the focused song did not move")
+	}
+}
+
+func dragPlaylistSong(t *testing.T, tt *ui.Tester, from, to string, fraction float32) {
+	t.Helper()
+	src, found := tt.Find(from)
+	dst, target := tt.Find(to)
+	if !found || !target {
+		t.Fatalf("could not find songs %q and %q", from, to)
+	}
+	x := src.X + 70
+	y := dst.Y + dst.H*fraction
+	tt.Press(x, src.Y+src.H/2)
+	tt.Move(x, y)
+	tt.Release(x, y)
+	tt.Frame()
 }
 
 // What the source refuses of a change to the listener's playlists goes back:

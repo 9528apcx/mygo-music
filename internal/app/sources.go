@@ -53,10 +53,12 @@ func probeCaps(src music.Source) map[string]bool {
 // so an answer that comes after the listener switched to another source lands
 // where it belongs, and shows when they come back.
 type library struct {
-	id      string
-	src     music.Source
-	caps    map[string]bool // what it can do
-	started bool            // what it lists was asked for
+	chartLookups    int
+	chartLookupNext time.Time
+	id              string
+	src          music.Source
+	caps         map[string]bool // what it can do
+	started      bool            // what it lists was asked for
 
 	account      *music.Account
 	accountBusy  bool // it's being asked who's signed in
@@ -97,6 +99,9 @@ type library struct {
 	searches  map[route]*searchData
 	searched  route // the search last shown, which the sidebar goes back to
 
+	editingTracks map[string]bool // playlists with a track change being saved
+	playlistTabs  map[string]*playlistPageState
+
 	subscribed     []music.Show
 	subscribedOnce bool // what the listener subscribes to was asked
 	subscribedBusy bool
@@ -124,6 +129,8 @@ func (l *library) forget() {
 	l.loadingPl = map[string]bool{}
 	l.plAt = map[string]time.Time{}
 	l.freshPl = map[string]bool{}
+	l.editingTracks = map[string]bool{}
+	l.playlistTabs = map[string]*playlistPageState{}
 	l.plErr = map[string]string{}
 	l.artists = map[string]*artistData{}
 	l.albums = map[string]*albumData{}
@@ -187,6 +194,7 @@ func (a *app) trackLib(tr *music.Track) *library {
 func (a *app) boot() {
 	a.keepCheckingPlugins()
 	a.startLibrary(a.library)
+	a.prewarmCharts()
 	a.restoreSession()
 	if a.local != nil {
 		a.local.Rescan()

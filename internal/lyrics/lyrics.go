@@ -13,13 +13,26 @@ import (
 )
 
 // A Line is a line of timed lyrics, with its translation if any, and
-// when each of its words is sung.
+// when each of its words is sung. Timed reports whether Words carry
+// authentic word-level timestamps (YRC, TTML, or acoustic forced alignment)
+// rather than synthetic LRC-only estimates.
 type Line struct {
 	At          time.Duration
 	End         time.Duration
 	Text        string
 	Translation string
 	Words       []Word
+	Timed       bool
+}
+
+// HasTimedWords reports whether lines already contain real word-level timings.
+func HasTimedWords(lines []Line) bool {
+	for _, l := range lines {
+		if l.Timed && !IsCredit(l.Text) && len(l.Words) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // A Word is a word of a line, or a character of Chinese or Japanese,
@@ -73,9 +86,18 @@ func FromSource(l *music.Lyrics) []Line {
 	ms := func(n int64) time.Duration { return time.Duration(n) * time.Millisecond }
 	out := make([]Line, 0, len(l.Lines))
 	for _, sl := range l.Lines {
-		line := Line{At: ms(sl.Start), End: ms(sl.End), Text: strings.TrimSpace(sl.Text), Translation: sl.Translation}
+		line := Line{
+			At:          ms(sl.Start),
+			End:         ms(sl.End),
+			Text:        strings.TrimSpace(sl.Text),
+			Translation: sl.Translation,
+			Timed:       len(sl.Words) > 0,
+		}
 		for _, w := range sl.Words {
 			line.Words = append(line.Words, Word{Text: w.Text, Start: ms(w.Start), End: ms(w.End)})
+		}
+		if len(line.Words) > 0 {
+			line.Words = normalizeWords(line.Words)
 		}
 		if line.Text == "" {
 			for _, w := range sl.Words {
@@ -99,7 +121,10 @@ func FromSource(l *music.Lyrics) []Line {
 				l.End = min(l.End, out[i+1].At)
 			}
 		}
-		if len(l.Words) == 0 {
+		if len(l.Words) > 0 {
+			l.At = min(l.At, l.Words[0].Start)
+			l.End = max(l.End, l.Words[len(l.Words)-1].End)
+		} else {
 			l.Words = SpreadWords(l.Text, l.At, l.End)
 		}
 	}
@@ -145,15 +170,15 @@ func Build(lrc, translation string) []Line {
 	return lines
 }
 
-// SpreadWords splits text into words, each Chinese, Japanese or Korean
-// character one of them, and shares the time from start to end among them
-// by their lengths, for lines whose words have no times of their own.
+// SpreadWords splits text into words, each Chinese, Japanese mora, or Korean
+// character one of them, and shares the line's vocal span by language-aware
+// phonetic syllable weights and punctuation pauses.
 func SpreadWords(text string, start, end time.Duration) []Word {
-	var words []string
+	var tokens []string
 	var cur strings.Builder
 	flush := func() {
 		if cur.Len() > 0 {
-			words = append(words, cur.String())
+			tokens = append(tokens, cur.String())
 			cur.Reset()
 		}
 	}
@@ -164,31 +189,222 @@ func SpreadWords(text string, start, end time.Duration) []Word {
 				cur.WriteRune(' ')
 				flush()
 			}
+		case isSmallKana(r) && len(tokens) > 0 && cur.Len() == 0:
+			tokens[len(tokens)-1] += string(r)
 		case isCJK(r):
 			flush()
-			words = append(words, string(r))
+			tokens = append(tokens, string(r))
 		default:
 			cur.WriteRune(r)
 		}
 	}
 	flush()
-	if len(words) == 0 {
+	if len(tokens) == 0 {
 		return nil
 	}
-	total := 0
-	for _, w := range words {
-		total += utf8.RuneCountInString(strings.TrimSpace(w))
+	out := make([]Word, len(tokens))
+	for i, tok := range tokens {
+		out[i].Text = tok
 	}
-	// Singing takes most of the line, not the pause before the next.
-	span := time.Duration(float64(end-start) * 0.85)
-	out := make([]Word, len(words))
+	weights, pauses, total := wordWeights(out)
+	gap := max(0, end-start)
+	// Singing takes most of the line, capped by a natural vocal rate so short
+	// lines before long instrumental breaks don't crawl across silence.
+	span := time.Duration(float64(gap) * 0.85)
+	if gap > 3*time.Second && total > 0 {
+		natural := max(1200*time.Millisecond, time.Duration(total*620)*time.Millisecond)
+		span = min(span, natural)
+	}
 	at := start
-	for i, w := range words {
-		d := span * time.Duration(utf8.RuneCountInString(strings.TrimSpace(w))) / time.Duration(max(total, 1))
-		out[i] = Word{Text: w, Start: at, End: at + d}
-		at += d
+	for i := range out {
+		slot := time.Duration(float64(span) * (weights[i] + pauses[i]) / max(total, 1e-6))
+		sung := time.Duration(float64(span) * weights[i] / max(total, 1e-6))
+		if pauses[i] == 0 {
+			sung = slot
+		}
+		out[i].Start = at
+		out[i].End = at + sung
+		at += slot
 	}
 	return out
+}
+
+// normalizeWords sanitizes upstream YRC/TTML word timings, ensuring monotonic
+// boundaries and subdividing multi-character CJK/Kana/Hangul tokens into
+// per-character / per-mora word timings so Stage renders truly character-by-character.
+func normalizeWords(words []Word) []Word {
+	out := make([]Word, 0, len(words))
+	var prevStart time.Duration
+	for _, w := range words {
+		if w.Start < 0 {
+			w.Start = 0
+		}
+		if len(out) > 0 && w.Start < prevStart {
+			w.Start = prevStart
+		}
+		if w.End < w.Start {
+			w.End = w.Start
+		}
+		prevStart = w.Start
+
+		sub := splitCJKYRCWord(w)
+		out = append(out, sub...)
+	}
+	return out
+}
+
+func splitCJKYRCWord(w Word) []Word {
+	if w.End-w.Start < 160*time.Millisecond {
+		return []Word{w}
+	}
+	trimmed := strings.TrimSpace(w.Text)
+	if utf8.RuneCountInString(trimmed) <= 1 {
+		return []Word{w}
+	}
+	// Only subdivide when the token is predominantly CJK/Kana/Hangul.
+	var morae []string
+	cjkCount, latinCount := 0, 0
+	for _, r := range w.Text {
+		switch {
+		case unicode.IsSpace(r) || unicode.IsPunct(r):
+			if len(morae) > 0 {
+				morae[len(morae)-1] += string(r)
+			} else {
+				morae = append(morae, string(r))
+			}
+		case isSmallKana(r) && len(morae) > 0:
+			morae[len(morae)-1] += string(r)
+		case isCJK(r):
+			cjkCount++
+			morae = append(morae, string(r))
+		default:
+			latinCount++
+			return []Word{w}
+		}
+	}
+	if latinCount > 0 || cjkCount <= 1 || len(morae) <= 1 {
+		return []Word{w}
+	}
+	sub := make([]Word, len(morae))
+	for i, m := range morae {
+		sub[i].Text = m
+	}
+	weights, _, total := wordWeights(sub)
+	span := w.End - w.Start
+	at := w.Start
+	for i := range sub {
+		d := time.Duration(float64(span) * weights[i] / max(total, 1e-6))
+		end := at + d
+		if i == len(sub)-1 {
+			end = w.End
+		}
+		sub[i].Start = at
+		sub[i].End = max(at, end)
+		at = sub[i].End
+	}
+	return sub
+}
+
+func wordWeights(words []Word) (weights, pauses []float64, total float64) {
+	weights = make([]float64, len(words))
+	pauses = make([]float64, len(words))
+	for i, w := range words {
+		weights[i] = phoneticWeight(w.Text)
+		if i+1 < len(words) {
+			pauses[i] = trailingPause(w.Text)
+		}
+		total += weights[i] + pauses[i]
+	}
+	return weights, pauses, total
+}
+
+func phoneticWeight(text string) float64 {
+	s := strings.TrimSpace(text)
+	if s == "" {
+		return 0.25
+	}
+	cjkScore := 0.0
+	hasCJK := false
+	latinLetters := 0
+	syllables := 0
+	inVowel := false
+	var lastLetter rune
+	for _, r := range s {
+		switch {
+		case isSmallKana(r):
+			hasCJK = true
+			cjkScore += 0.15
+			inVowel = false
+		case r == 'ー':
+			hasCJK = true
+			cjkScore += 0.80
+			inVowel = false
+		case r == 'っ' || r == 'ッ':
+			hasCJK = true
+			cjkScore += 0.45
+			inVowel = false
+		case isCJK(r):
+			hasCJK = true
+			cjkScore += 1.0
+			inVowel = false
+		case unicode.IsLetter(r) || unicode.IsNumber(r):
+			lr := unicode.ToLower(r)
+			latinLetters++
+			lastLetter = lr
+			if isVowel(lr) {
+				if !inVowel {
+					syllables++
+					inVowel = true
+				}
+			} else {
+				inVowel = false
+			}
+		default:
+			inVowel = false
+		}
+	}
+	nonCJK := 0.0
+	if latinLetters > 0 {
+		// Discount silent trailing 'e' in English-like words when another vowel exists.
+		if syllables > 1 && lastLetter == 'e' && latinLetters >= 4 {
+			syllables--
+		}
+		if syllables == 0 {
+			syllables = 1
+		}
+		nonCJK = float64(syllables) + 0.06*float64(max(0, latinLetters-syllables*2))
+	}
+	if hasCJK {
+		return max(0.35, cjkScore+nonCJK)
+	}
+	if nonCJK > 0 {
+		return nonCJK
+	}
+	return 0.35
+}
+
+func trailingPause(text string) float64 {
+	s := strings.TrimSpace(text)
+	if s == "" {
+		return 0
+	}
+	r, _ := utf8.DecodeLastRuneInString(s)
+	switch {
+	case strings.ContainsRune(",，、;；:：—–", r):
+		return 0.65
+	case strings.ContainsRune(".。!！?？…", r):
+		return 0.95
+	}
+	return 0
+}
+
+func isSmallKana(r rune) bool {
+	return strings.ContainsRune("ぁぃぅぇぉゃゅょゎァィゥェォャュョヮヵヶ", r)
+}
+
+func isVowel(r rune) bool {
+	// Latin (incl. common accented vowels), Cyrillic, and Greek vowels.
+	return strings.ContainsRune("aeiouyàáâãäåèéêëìíîïòóôõöøùúûüýÿāēīōūаеёиоуыэюяαεηιουω", r)
 }
 
 func isCJK(r rune) bool {

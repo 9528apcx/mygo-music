@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -51,6 +52,25 @@ func TestShouldScrobbleRules(t *testing.T) {
 		if got := ShouldScrobble(tc.trackLen, tc.elapsed); got != tc.want {
 			t.Errorf("%s: ShouldScrobble(%v, %v) = %v, want %v", tc.name, tc.trackLen, tc.elapsed, got, tc.want)
 		}
+	}
+}
+
+func TestTagAlbumsUsesOnlyThePublicAPIKey(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.Method != http.MethodGet || q.Get("api_key") != "test-key" ||
+			q.Get("method") != "tag.getTopAlbums" || q.Get("tag") != "shoegaze" ||
+			q.Has("sk") || q.Has("api_sig") {
+			t.Errorf("unexpected chart request: %s %v", r.Method, q)
+		}
+		io.WriteString(w, `{"albums":{"album":[{"name":"Loveless","artist":{"name":"my bloody valentine"},"image":[{"#text":"https://lastfm.freetls.fastly.net/i/u/test.png"}]}]}}`)
+	}))
+	defer server.Close()
+	client := &Client{Endpoint: server.URL, HTTP: server.Client()}
+	albums, err := client.TagAlbums(context.Background(), "test-key", "shoegaze")
+	if err != nil || len(albums) != 1 || albums[0].Title != "Loveless" ||
+		albums[0].Artist != "my bloody valentine" || albums[0].ImageURL == "" {
+		t.Fatalf("TagAlbums returned %+v, %v", albums, err)
 	}
 }
 

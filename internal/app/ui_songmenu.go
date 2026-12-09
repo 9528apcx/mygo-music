@@ -14,26 +14,28 @@ var copyText = func(text string) error { return mygo.Clipboard.Write(transfer.Te
 // songMenu is three dots that open the menu of tr.
 func (a *app) songMenu(c *ui.Context, tr *music.Track, size float32, color ui.Color) ui.Element {
 	b := iconButton(c, iconMore, size, color, T("More"))
-	b.Menu(a.songItems(tr, ""))
-	return b
-}
-
-// songItems builds the menu of what can be done with tr, behind its dots
-// or a right click on its row: copying its title, its title with its
-// artists, or the link to its page, downloading it, opening its artists',
-// album's or show's, and adding it to a playlist or taking it out of pid, the
-// playlist it is listed in, if set; as far as its source can.
-func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
-	return func(m *ui.Menu) {
-		lib := a.trackLib(tr)
+	b.Menu(func(m *ui.Menu) {
 		if m.Item(T("Copy Title")).Chosen() {
 			copyText(tr.Name)
 		}
 		if names := tr.ArtistNames(); names != "" && m.Item(T("Copy Title and Artists")).Chosen() {
 			copyText(tr.Name + " - " + names)
 		}
+		m.Separator()
+		a.songItems(tr, "")(m)
+	})
+	return b
+}
+
+// songItems builds the actions available for a track, including playlist
+// actions for pid when the track is listed in a playlist.
+func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
+	return func(m *ui.Menu) {
+		lib := a.trackLib(tr)
+		if !tr.Unavailable && m.Item(T("Play Next")).Chosen() {
+			a.pl.PlayNext(*tr)
+		}
 		if tr.URL != "" {
-			m.Separator()
 			if m.Item(T("Copy Link")).Chosen() {
 				copyText(tr.URL)
 			}

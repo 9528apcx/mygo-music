@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,40 @@ import (
 
 	"mygo-music/internal/music"
 )
+
+// Choosing Play Next in a song's context menu inserts it before the
+// upcoming track in shuffle order without interrupting the current track.
+func TestSongMenuPlaysNext(t *testing.T) {
+	a := newTestApp()
+	current := song("1", "Current song", "Artist")
+	upcoming := song("2", "Upcoming song", "Artist")
+	picked := song("3", "Picked song", "Artist")
+	a.pl.Cue([]music.Track{upcoming, current})
+	a.pl.ToggleShuffle()
+	a.playlists["42"] = &music.Playlist{ID: "42", Tracks: []music.Track{picked}}
+	a.route = route{page: pagePlaylist, src: "fake", id: "42"}
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+
+	if err := tt.RightClick(picked.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("Play Next"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	order, at := a.pl.PlayOrder()
+	var ids []string
+	for _, i := range order[at:] {
+		ids = append(ids, a.pl.Queue()[i].ID)
+	}
+	if want := []string{upcoming.ID, picked.ID, current.ID}; !slices.Equal(ids, want) {
+		t.Fatalf("play order %v, want %v", ids, want)
+	}
+	if a.pl.Current().ID != upcoming.ID {
+		t.Fatal("the current track changed")
+	}
+}
 
 // The menu behind a song's dots in Now Playing copies its title, with its
 // artists, and the link its source gave it.

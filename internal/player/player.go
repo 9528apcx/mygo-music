@@ -5,6 +5,8 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
+	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -42,6 +44,10 @@ type Player struct {
 	Normalize func() bool
 	// Cache keeps the songs played, if set.
 	Cache *Cache
+	// LyricCacheDir caches AMLL word-timed TTML files on disk when set.
+	LyricCacheDir string
+	// AlignLyrics enables background acoustic vocal alignment for LRC-only tracks.
+	AlignLyrics bool
 	// Changed, if set, hears that what plays, where it is or whether it
 	// plays changed.
 	Changed func()
@@ -76,7 +82,9 @@ type Player struct {
 	loading bool
 	playing bool // what the listener wants: false while paused
 	err     string
-	gen     int // counts loads, to drop the results of stale ones
+	gen        int          // counts loads, to drop the results of stale ones
+	genAtomic  atomic.Int64 // mirrors gen for lock-free cancellation in background aligners
+	alignedGen int          // gen already scheduled for acoustic lyric alignment
 
 	lyrics       []lyrics.Line
 	lyricsLoaded bool
@@ -207,6 +215,28 @@ func (p *Player) PlayQueue(tracks []music.Track, start int) {
 // playing in its place.
 func (p *Player) PlayTrack(tracks []music.Track, i int) {
 	p.playQueue(tracks, i, stay)
+}
+
+// PlayNext puts a track immediately after the current one in play order.
+// With an empty queue, it starts the track.
+func (p *Player) PlayNext(track music.Track) {
+	if p.at < 0 {
+		p.PlayTrack([]music.Track{track}, 0)
+		return
+	}
+	index := p.order[p.at] + 1
+	p.queue = slices.Insert(p.queue, index, track)
+	for i, queued := range p.order {
+		if queued >= index {
+			p.order[i]++
+		}
+	}
+	p.order = slices.Insert(p.order, p.at+1, index)
+	if p.awaiting {
+		p.load(p.at + 1)
+		return
+	}
+	p.sync()
 }
 
 // PlayShuffled replaces the queue with tracks in a random order, any of them
@@ -727,6 +757,7 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 	}
 	p.stop()
 	p.gen++
+	p.genAtomic.Store(int64(p.gen))
 	gen := p.gen
 	p.at = at
 	p.track = &t
@@ -792,6 +823,7 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 				p.record()
 			}
 			p.sync()
+			p.maybeAlignLyrics(gen)
 			p.getAhead(quality)
 		})
 	}()
@@ -829,6 +861,7 @@ func (p *Player) loadLyrics(gen int, src music.Source, t music.Track) {
 			if gen == p.gen {
 				p.lyrics = lines
 				p.lyricsLoaded = true
+				p.upgradeLyrics(gen, t, lines)
 			}
 		})
 	}()
