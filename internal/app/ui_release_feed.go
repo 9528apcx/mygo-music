@@ -162,7 +162,7 @@ func (a *app) releaseFeed(lib *library, d *browseData) {
 					}
 				})
 			}
-		}).NearEnd(3).EndReached(func(int) {
+		}).RowStyle(style.Width(style.Fill)).NearEnd(3).EndReached(func(int) {
 			if state.err == "" {
 				a.loadOlderReleases(lib, d)
 			}

@@ -743,7 +743,7 @@ func (a *app) trackRows(tracks []music.Track, covers bool, header func(), footer
 		case 3:
 			a.empty(T("No matching songs"))
 		}
-	}).Style(
+	}).RowStyle(style.Width(style.Fill)).Style(
 		style.Grow(1),
 		style.Padding(padTop, pagePad-12, bottom+32, pagePad-12),
 	)

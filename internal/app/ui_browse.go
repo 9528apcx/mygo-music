@@ -406,7 +406,7 @@ func (a *app) browseRows(page *music.Browse, pageID string, header func()) {
 		default:
 			a.cardRow(sec, r, it.cols)
 		}
-	}).Style(
+	}).RowStyle(style.Width(style.Fill)).Style(
 		style.Grow(1),
 		style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12),
 	)

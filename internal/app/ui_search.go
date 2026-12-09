@@ -229,7 +229,7 @@ func (a *app) artistCard(ar *music.Artist) {
 	p := a.pal
 	id := ar.ID
 	hovered := ui.NewSignal(false)
-	card := ui.ButtonBase().Key(id).Style(style.Direction(style.Vertical), style.Gap(10), style.Align(style.Stretch)).FocusRing(false).Label(ar.Name)
+	card := ui.ButtonBase().Key(id).Style(style.Direction(style.Vertical), style.Gap(10), style.Align(style.Stretch), style.Justify(style.Start)).FocusRing(false).Label(ar.Name)
 	card.OnHover(func(in bool) { hovered.Set(in) })
 	card.Children(func() {
 		art := ui.Box().Style(

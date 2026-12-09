@@ -335,3 +335,167 @@ func TestPropertyChartThemeInvariants(t *testing.T) {
 		}
 	}
 }
+
+// TestPropertyBrowseAndCardLayoutInvariants enforces that virtualized ui.List
+// browse pages (Home, Picked for You Today, Charts) and album grids never
+// overlap vertically across rows/sections and always top-align cards in a row
+// regardless of 1-line vs 2-line titles.
+func TestPropertyBrowseAndCardLayoutInvariants(t *testing.T) {
+	mustFind := func(t *testing.T, tt *ui.Tester, label string) ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("element %q not found", label)
+		}
+		return r
+	}
+	absDiff := func(a, b float32) float32 {
+		if a < b {
+			return b - a
+		}
+		return a - b
+	}
+
+	for _, width := range []float32{880, 1180, 1440} {
+		t.Run(fmt.Sprintf("w=%d", int(width)), func(t *testing.T) {
+			a := newTestApp()
+			tracks := framesTracks(a)
+			a.home = &music.Browse{
+				Sections: []music.Section{
+					{
+						Title:  "Daily Recommendations",
+						Tracks: tracks,
+					},
+					{
+						Title: "Picked for You Today",
+						Playlists: []music.Playlist{
+							{ID: "p1", Name: "Evening", ImageURL: "cover:0", TrackCount: 12},
+							{ID: "p2", Name: "Very Long Playlist Name That Wraps Onto Two Lines Easily", ImageURL: "cover:1", TrackCount: 24, Owner: "Alex"},
+							{ID: "p3", Name: "Focus", ImageURL: "cover:2", TrackCount: 8},
+							{ID: "p4", Name: "Night", ImageURL: "cover:0", TrackCount: 18},
+							{ID: "p5", Name: "Coffee", ImageURL: "cover:1", TrackCount: 15},
+							{ID: "p6", Name: "Rain", ImageURL: "cover:2", TrackCount: 10},
+							{ID: "p7", Name: "Dawn", ImageURL: "cover:0", TrackCount: 9},
+						},
+					},
+					{
+						Title:    "Charts",
+						MorePage: "charts",
+						Links: []music.Link{
+							{Title: "Best New Music", Subtitle: "Pitchfork", Page: "chart?source=pitchfork-new", ChartCover: "pitchfork"},
+							{Title: "Best Albums of 2025", Subtitle: "Pitchfork", Page: "chart?source=pitchfork-year", ChartCover: "pitchfork"},
+							{Title: "Albums of the Year", Subtitle: "The Quietus", Page: "chart?source=quietus-year", ChartCover: "quietus"},
+							{Title: "Essential Releases", Subtitle: "Bandcamp Daily", Page: "chart?source=bandcamp-recent", ChartCover: "bandcamp"},
+						},
+					},
+					{
+						Title: "New Albums",
+						Albums: []music.Album{
+							{ID: "a1", Name: "Polar Night", ImageURL: "cover:0", Released: "2025", Artists: []music.Artist{{Name: "The Polar Lights"}}},
+							{ID: "a2", Name: "A Much Longer Album Title That Spans Two Lines", ImageURL: "cover:1", Released: "2024", Artists: []music.Artist{{Name: "Another Band"}}},
+							{ID: "a3", Name: "Short", ImageURL: "cover:2", Released: "2026", Artists: []music.Artist{{Name: "Artist"}}},
+							{ID: "a4", Name: "Harbor", ImageURL: "cover:0", Released: "2023", Artists: []music.Artist{{Name: "Sea"}}},
+						},
+					},
+				},
+			}
+
+			tt := ui.NewTester(a.view, width, 2000)
+			settled(tt)
+
+			feature := mustFind(t, tt, "Daily Recommendations")
+			pickedTitle := mustFind(t, tt, "Picked for You Today")
+			if pickedTitle.Y < feature.Y+feature.H+20 {
+				t.Fatalf("Picked for You Today title overlaps feature card: feature=[%.1f..%.1f] title.Y=%.1f", feature.Y, feature.Y+feature.H, pickedTitle.Y)
+			}
+
+			p1 := mustFind(t, tt, "Evening")
+			p2 := mustFind(t, tt, "Very Long Playlist Name That Wraps Onto Two Lines Easily")
+			p7 := mustFind(t, tt, "Dawn")
+			if absDiff(p1.Y, p2.Y) > 0.5 {
+				t.Fatalf("playlist row 1 top edges misaligned: p1.Y=%.1f p2.Y=%.1f", p1.Y, p2.Y)
+			}
+			row1Bottom := max(p1.Y+p1.H, p2.Y+p2.H)
+			if p7.Y < row1Bottom+cardRowGap-1 {
+				t.Fatalf("playlist row 2 overlaps row 1: row1Bottom=%.1f p7.Y=%.1f", row1Bottom, p7.Y)
+			}
+
+			chartsTitle := mustFind(t, tt, "Charts")
+			if chartsTitle.Y < p7.Y+p7.H+cardRowGap-1 {
+				t.Fatalf("Charts title overlaps Picked for You Today last row: p7Bottom=%.1f chartsTitle.Y=%.1f", p7.Y+p7.H, chartsTitle.Y)
+			}
+
+			c1 := mustFind(t, tt, "Best New Music · Pitchfork")
+			if c1.H < c1.W {
+				t.Fatalf("chart card shorter than square cover: w=%.1f h=%.1f", c1.W, c1.H)
+			}
+			newAlbumsTitle := mustFind(t, tt, "New Albums")
+			if newAlbumsTitle.Y < c1.Y+c1.H+cardRowGap-1 {
+				t.Fatalf("New Albums title overlaps Charts row: c1Bottom=%.1f newAlbumsTitle.Y=%.1f", c1.Y+c1.H, newAlbumsTitle.Y)
+			}
+
+			a1 := mustFind(t, tt, "Polar Night")
+			a2 := mustFind(t, tt, "A Much Longer Album Title That Spans Two Lines")
+			a3 := mustFind(t, tt, "Short")
+			if absDiff(a1.Y, a2.Y) > 0.5 || absDiff(a1.Y, a3.Y) > 0.5 {
+				t.Fatalf("albumCard row top edges misaligned: a1.Y=%.1f a2.Y=%.1f a3.Y=%.1f", a1.Y, a2.Y, a3.Y)
+			}
+
+			// Multi-row Charts page + second section.
+			a.browses["charts"] = &browseData{
+				at: time.Now(),
+				page: &music.Browse{
+					Title: "Charts",
+					Sections: []music.Section{
+						{
+							Title: "Editorial",
+							Links: []music.Link{
+								{Title: "Best New Music", Subtitle: "Pitchfork", Page: "chart?source=pitchfork-new", ChartCover: "pitchfork"},
+								{Title: "Best Albums of 2025", Subtitle: "Pitchfork", Page: "chart?source=pitchfork-year", ChartCover: "pitchfork"},
+								{Title: "Albums of the Year", Subtitle: "The Quietus", Page: "chart?source=quietus-year", ChartCover: "quietus"},
+								{Title: "Essential Releases", Subtitle: "Bandcamp Daily", Page: "chart?source=bandcamp-recent", ChartCover: "bandcamp"},
+								{Title: "Top Albums of All Time", Subtitle: "Best Ever Albums", Page: "chart?source=bea-all", ChartCover: "bea"},
+								{Title: "Top Albums of 2026", Subtitle: "Best Ever Albums", Page: "chart?source=bea-year", ChartCover: "bea"},
+								{Title: "Electronic", Subtitle: "RA", Page: "chart?source=ra", ChartCover: "ra"},
+							},
+						},
+						{
+							Title: "Listener Charts",
+							Links: []music.Link{
+								{Title: "Ambient", Subtitle: "Last.fm", Page: "chart?source=lastfm-ambient", ChartCover: "lastfm"},
+							},
+						},
+					},
+				},
+			}
+			a.open(route{page: pageBrowse, src: a.library.id, id: "charts"})
+			settled(tt)
+
+			ch1 := mustFind(t, tt, "Best New Music · Pitchfork")
+			chLast := mustFind(t, tt, "Electronic · RA")
+			if chLast.Y < ch1.Y+ch1.H+cardRowGap-1 {
+				t.Fatalf("Charts row 2 overlaps row 1: ch1=[%.1f..%.1f] chLast.Y=%.1f", ch1.Y, ch1.Y+ch1.H, chLast.Y)
+			}
+			sec2 := mustFind(t, tt, "Listener Charts")
+			if sec2.Y < chLast.Y+chLast.H+cardRowGap-1 {
+				t.Fatalf("Charts section 2 overlaps section 1 last row: chLastBottom=%.1f sec2.Y=%.1f", chLast.Y+chLast.H, sec2.Y)
+			}
+
+			// Saved Albums grid top-alignment invariant.
+			a.savedAlbums = []music.Album{
+				{ID: "s1", Name: "Polar Night", ImageURL: "cover:0", Released: "2025", Artists: []music.Artist{{Name: "The Polar Lights"}}},
+				{ID: "s2", Name: "A Much Longer Saved Album Title That Spans Two Lines", ImageURL: "cover:1", Released: "2024", Artists: []music.Artist{{Name: "Another Band"}}},
+				{ID: "s3", Name: "Short", ImageURL: "cover:2", Released: "2026", Artists: []music.Artist{{Name: "Artist"}}},
+			}
+			a.savedAlbumsPaged.loaded = true
+			a.open(route{page: pageSavedAlbums, src: a.library.id})
+			settled(tt)
+			s1 := mustFind(t, tt, "Polar Night")
+			s2 := mustFind(t, tt, "A Much Longer Saved Album Title That Spans Two Lines")
+			s3 := mustFind(t, tt, "Short")
+			if absDiff(s1.Y, s2.Y) > 0.5 || absDiff(s1.Y, s3.Y) > 0.5 {
+				t.Fatalf("savedAlbums row top edges misaligned: s1.Y=%.1f s2.Y=%.1f s3.Y=%.1f", s1.Y, s2.Y, s3.Y)
+			}
+		})
+	}
+}

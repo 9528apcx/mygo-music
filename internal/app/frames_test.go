@@ -271,3 +271,95 @@ func TestRetroPlayerFrames(t *testing.T) {
 		}
 	}
 }
+
+func TestHomeAndChartsFrames(t *testing.T) {
+	dir := framesDir(t)
+	a := newTestApp()
+	tracks := framesTracks(a)
+	a.home = &music.Browse{
+		Sections: []music.Section{
+			{
+				Title:  "Daily Recommendations",
+				Tracks: tracks,
+			},
+			{
+				Title: "Picked for You Today",
+				Playlists: []music.Playlist{
+					{ID: "p1", Name: "Evening", ImageURL: "cover:0", TrackCount: 12},
+					{ID: "p2", Name: "Very Long Playlist Name That Wraps Onto Two Lines Easily", ImageURL: "cover:1", TrackCount: 24, Owner: "Alex"},
+					{ID: "p3", Name: "Focus", ImageURL: "cover:2", TrackCount: 8},
+					{ID: "p4", Name: "Night", ImageURL: "cover:0", TrackCount: 18},
+					{ID: "p5", Name: "Coffee", ImageURL: "cover:1", TrackCount: 15},
+					{ID: "p6", Name: "Rain", ImageURL: "cover:2", TrackCount: 10},
+					{ID: "p7", Name: "Dawn", ImageURL: "cover:0", TrackCount: 9},
+				},
+			},
+			{
+				Title:    "Charts",
+				MorePage: "charts",
+				Links: []music.Link{
+					{Title: "Best New Music", Subtitle: "Pitchfork", Page: "chart?source=pitchfork-new", ChartCover: "pitchfork"},
+					{Title: "Best Albums of 2025", Subtitle: "Pitchfork", Page: "chart?source=pitchfork-year", ChartCover: "pitchfork"},
+					{Title: "Albums of the Year", Subtitle: "The Quietus", Page: "chart?source=quietus-year", ChartCover: "quietus"},
+					{Title: "Essential Releases", Subtitle: "Bandcamp Daily", Page: "chart?source=bandcamp-recent", ChartCover: "bandcamp"},
+				},
+			},
+			{
+				Title: "New Albums",
+				Albums: []music.Album{
+					{ID: "a1", Name: "Polar Night", ImageURL: "cover:0", Released: "2025", Artists: []music.Artist{{Name: "The Polar Lights"}}},
+					{ID: "a2", Name: "A Much Longer Album Title That Spans Two Lines", ImageURL: "cover:1", Released: "2024", Artists: []music.Artist{{Name: "Another Band"}}},
+					{ID: "a3", Name: "Short", ImageURL: "cover:2", Released: "2026", Artists: []music.Artist{{Name: "Artist"}}},
+					{ID: "a4", Name: "Harbor", ImageURL: "cover:0", Released: "2023", Artists: []music.Artist{{Name: "Sea"}}},
+					{ID: "a5", Name: "Tide", ImageURL: "cover:1", Released: "2022", Artists: []music.Artist{{Name: "Moon"}}},
+				},
+			},
+		},
+	}
+	tt := ui.NewTester(a.view, 1180, 1400)
+	settled(tt)
+	saveFrame(t, dir, "home-cards.png", tt.Image())
+
+	a.browses["charts"] = &browseData{
+		at: time.Now(),
+		page: &music.Browse{
+			Title: "Charts",
+			Sections: []music.Section{
+				{
+					Title: "Editorial",
+					Links: []music.Link{
+						{Title: "Best New Music", Subtitle: "Pitchfork", Page: "chart?source=pitchfork-new", ChartCover: "pitchfork"},
+						{Title: "Best Albums of 2025", Subtitle: "Pitchfork", Page: "chart?source=pitchfork-year", ChartCover: "pitchfork"},
+						{Title: "Albums of the Year", Subtitle: "The Quietus", Page: "chart?source=quietus-year", ChartCover: "quietus"},
+						{Title: "Essential Releases", Subtitle: "Bandcamp Daily", Page: "chart?source=bandcamp-recent", ChartCover: "bandcamp"},
+						{Title: "Top Albums of All Time", Subtitle: "Best Ever Albums", Page: "chart?source=bea-all", ChartCover: "bea"},
+						{Title: "Top Albums of 2026", Subtitle: "Best Ever Albums", Page: "chart?source=bea-year", ChartCover: "bea"},
+					},
+				},
+				{
+					Title: "Listener Charts",
+					Links: []music.Link{
+						{Title: "Ambient", Subtitle: "Last.fm", Page: "chart?source=lastfm-ambient", ChartCover: "lastfm"},
+						{Title: "Jazz", Subtitle: "Last.fm", Page: "chart?source=lastfm-jazz", ChartCover: "lastfm"},
+					},
+				},
+			},
+		},
+	}
+	a.open(route{page: pageBrowse, src: a.library.id, id: "charts"})
+	settled(tt)
+	saveFrame(t, dir, "charts-cards.png", tt.Image())
+
+	a.savedAlbums = []music.Album{
+		{ID: "s1", Name: "Polar Night", ImageURL: "cover:0", Released: "2025", Artists: []music.Artist{{Name: "The Polar Lights"}}},
+		{ID: "s2", Name: "A Much Longer Saved Album Title That Spans Two Lines", ImageURL: "cover:1", Released: "2024", Artists: []music.Artist{{Name: "Another Band"}}},
+		{ID: "s3", Name: "Short", ImageURL: "cover:2", Released: "2026", Artists: []music.Artist{{Name: "Artist"}}},
+		{ID: "s4", Name: "Harbor", ImageURL: "cover:0", Released: "2023", Artists: []music.Artist{{Name: "Sea"}}},
+		{ID: "s5", Name: "Tide", ImageURL: "cover:1", Released: "2022", Artists: []music.Artist{{Name: "Moon"}}},
+		{ID: "s6", Name: "Row Two", ImageURL: "cover:2", Released: "2021", Artists: []music.Artist{{Name: "Wind"}}},
+	}
+	a.savedAlbumsPaged.loaded = true
+	a.open(route{page: pageSavedAlbums, src: a.library.id})
+	settled(tt)
+	saveFrame(t, dir, "saved-albums.png", tt.Image())
+}
