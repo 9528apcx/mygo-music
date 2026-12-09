@@ -45,12 +45,12 @@ func (a *app) lyricTimingControls() ui.Element {
 	row := ui.Row().Key("lyric-timing").Style(style.Gap(2), style.Align(style.Center), style.AlignSelf(style.End))
 	row.Children(func() {
 		for _, step := range []struct {
-			key, label, hint string
-			icon             *ui.SVG
-			delta            time.Duration
+			key, label string
+			icon       *ui.SVG
+			delta      time.Duration
 		}{
-			{"earlier", N("Lyrics earlier by 0.25 s"), "- 0.25s", iconLyricsEarlier, 250 * time.Millisecond},
-			{"later", N("Lyrics later by 0.25 s"), "+ 0.25s", iconLyricsLater, -250 * time.Millisecond},
+			{"later", N("Lyrics later by 0.25 s"), iconLyricsRewind, -250 * time.Millisecond},
+			{"earlier", N("Lyrics earlier by 0.25 s"), iconLyricsForward, 250 * time.Millisecond},
 		} {
 			step := step
 			b := iconButtonDyn(
@@ -68,7 +68,7 @@ func (a *app) lyricTimingControls() ui.Element {
 					return white.Alpha(alpha)
 				},
 				func() string { return T(step.label) },
-			).Key(step.key).Tooltip(step.hint)
+			).Key(step.key).Tooltip(T(step.label))
 			b.OnClick(func() {
 				tr := a.ps.track.Peek()
 				if tr == nil {

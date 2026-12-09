@@ -24,6 +24,11 @@ func TestLyricTimingControls(t *testing.T) {
 		a.pl.Seek(9750 * time.Millisecond)
 		tt.MoveTo(ui.Point{X: 600, Y: 400})
 		tt.Advance(time.Second)
+		forward, forwardOK := tt.Find("Lyrics earlier by 0.25 s")
+		rewind, rewindOK := tt.Find("Lyrics later by 0.25 s")
+		if !forwardOK || !rewindOK || rewind.X >= forward.X {
+			t.Fatal("rewind must be on the left and advance on the right")
+		}
 		tr := a.pl.Current()
 		for _, step := range []struct {
 			label string
