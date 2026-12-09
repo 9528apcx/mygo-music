@@ -3,6 +3,8 @@ package player
 import (
 	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -15,10 +17,10 @@ import (
 // background for NetEase songs that only provided line-level LRC, then falls
 // back to real-audio acoustic forced alignment if no TTML is available.
 func (p *Player) upgradeLyrics(gen int, t music.Track, base []lyrics.Line) {
-	if len(base) == 0 || lyrics.HasTimedWords(base) || t.ShowID != "" {
+	if len(base) == 0 || t.ShowID != "" {
 		return
 	}
-	if t.Source == "netease-cloud-music" && p.LyricCacheDir != "" {
+	if t.Source == "netease-cloud-music" && p.LyricCacheDir != "" && !lyrics.HasTimedWords(base) {
 		ncmID := strings.TrimSpace(t.ID)
 		snapshot := slices.Clone(base)
 		go func() {
@@ -29,7 +31,9 @@ func (p *Player) upgradeLyrics(gen int, t music.Track, base []lyrics.Line) {
 				lyrics.MergeTranslations(ttmlLines, snapshot)
 				p.post(func() {
 					if gen == p.gen {
+						p.CancelLyricAlignment()
 						p.lyrics = ttmlLines
+						p.maybeAlignLyrics(gen)
 						p.stateChanged()
 					}
 				})
@@ -47,37 +51,75 @@ func (p *Player) upgradeLyrics(gen int, t music.Track, base []lyrics.Line) {
 	p.maybeAlignLyrics(gen)
 }
 
-// maybeAlignLyrics runs language-agnostic acoustic vocal forced alignment once
-// both LRC-only lyrics and the decoded audio stream are available.
+// CancelLyricAlignment stops the active decoder and inference worker on track change or exit.
+func (p *Player) CancelLyricAlignment() {
+	if p.alignCancel != nil {
+		p.alignCancel()
+		p.alignCancel = nil
+	}
+}
+
 func (p *Player) maybeAlignLyrics(gen int) {
-	if !p.AlignLyrics || gen != p.gen || p.alignedGen == gen {
+	if !p.AlignLyrics || gen != p.gen || p.alignCancel != nil || !p.lyricsLoaded || len(p.lyrics) == 0 || p.stream == nil || p.track == nil || p.track.ShowID != "" {
 		return
 	}
-	if !p.lyricsLoaded || len(p.lyrics) == 0 || lyrics.HasTimedWords(p.lyrics) || p.stream == nil {
+	dl, _ := p.stream.source()
+	if dl == nil || !dl.share() {
 		return
 	}
-	if p.track != nil && p.track.ShowID != "" {
-		return
-	}
-	a, err := p.OpenAudio()
-	if err != nil {
-		return
-	}
-	p.alignedGen = gen
-	snapshot := slices.Clone(p.lyrics)
+	ctx, cancel := context.WithCancel(context.Background())
+	p.alignCancel = cancel
+	base := slices.Clone(p.lyrics)
+	duration := p.track.Duration
+	focus := p.Position()
+	cache := p.LyricCacheDir
 	go func() {
-		defer a.Close()
-		aligned := alignAudioLyrics(a, snapshot, func() bool {
-			return p.genAtomic.Load() != int64(gen)
-		})
-		if aligned == nil {
+		defer dl.release()
+		if !lyrics.HasTimedWords(base) {
+			a, err := openShared(dl, duration)
+			if err == nil {
+				aligned := alignAudioLyrics(a, base, func() bool { return ctx.Err() != nil })
+				a.Close()
+				if aligned != nil {
+					p.post(func() {
+						if gen == p.gen && ctx.Err() == nil {
+							p.lyrics = aligned
+							p.stateChanged()
+						}
+					})
+				}
+			}
+		}
+		if cache == "" || ctx.Err() != nil {
 			return
 		}
-		p.post(func() {
-			if gen == p.gen && !lyrics.HasTimedWords(p.lyrics) {
-				p.lyrics = aligned
-				p.stateChanged()
-			}
+		root, err := os.UserCacheDir()
+		if err != nil {
+			return
+		}
+		model := filepath.Join(root, "MyGo Music Custom", "vocal-align", "model.onnx")
+		if _, err := os.Stat(model); err != nil {
+			return
+		}
+		dl.waitFor(1 << 62)
+		if ctx.Err() != nil {
+			return
+		}
+		path, release, err := vocalAudioPath(dl)
+		if err != nil {
+			return
+		}
+		defer release()
+		runVocalAlignment(ctx, model, path, cache, base, focus, func(row vocalRow) {
+			p.post(func() {
+				if gen != p.gen || ctx.Err() != nil {
+					return
+				}
+				if updated := applyVocalRow(p.lyrics, row); updated != nil {
+					p.lyrics = updated
+					p.stateChanged()
+				}
+			})
 		})
 	}()
 }

@@ -639,6 +639,7 @@ func Run() error {
 		a.quitting = true
 		a.closing.Store(true)
 		if a.pl != nil {
+			a.pl.CancelLyricAlignment()
 			a.pl.FlushScrobble()
 		}
 		a.cancelLastFMAuth()

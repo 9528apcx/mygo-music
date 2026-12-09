@@ -993,7 +993,7 @@ func (a *app) watchTimedIndex(linesFn func() []lyrics.Line, adjust func(lines []
 		raw, shown := eval(lines, pos)
 		cur.Set(shown)
 		if st.playing && raw+1 < len(lines) {
-			wait := max(time.Millisecond, lines[raw+1].At-pos+20*time.Millisecond)
+			wait := max(time.Millisecond, lines[raw+1].At-pos)
 			cancel := c.After(wait, func() {
 				tick.Set(tick.Peek() + 1)
 			})
@@ -1003,24 +1003,14 @@ func (a *app) watchTimedIndex(linesFn func() []lyrics.Line, adjust func(lines []
 	return cur
 }
 
-// wordNextWait returns how long until a word in words changes brightness:
-// 50ms while a word is actively lighting up, the wait until the next word
-// starts, or -1 once all words have finished lighting.
+// An active word lights immediately. Sleep until the next word starts.
 func wordNextWait(words []lyrics.Word, pos time.Duration) time.Duration {
-	next := time.Duration(-1)
 	for _, w := range words {
-		end := max(w.End, w.Start+50*time.Millisecond)
-		if pos >= w.Start && pos < end {
-			return 50 * time.Millisecond
-		}
-		if pos < w.Start {
-			d := w.Start - pos
-			if next < 0 || d < next {
-				next = d
-			}
+		if w.Start > pos {
+			return w.Start - pos
 		}
 	}
-	return next
+	return -1
 }
 
 func (a *app) lyricsPane(tr *music.Track) {
@@ -1250,7 +1240,7 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 									if wait < 0 {
 										return
 									}
-									cancel := c.After(wait+5*time.Millisecond, func() {
+									cancel := c.After(wait, func() {
 										wtick.Set(wtick.Peek() + 1)
 									})
 									ui.OnCleanup(cancel)
@@ -1258,12 +1248,11 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 								ui.RichText(func() {
 									for wi, wd := range l.Words {
 										w := wd
-										step := ui.NewMemo(func() int {
-											lit := clamp01(float32((wpos.Get() - w.Start).Seconds() / max(0.05, (w.End-w.Start).Seconds())))
-											return int(lit*20 + 0.5)
-										})
 										ui.Text(w.Text).Key(wi).Style(style.TextColor(func() style.Color {
-											return white.Alpha(0.38 + 0.62*float32(step.Get())/20)
+											if wpos.Get() >= w.Start {
+												return white
+											}
+											return white.Alpha(0.38)
 										}))
 									}
 								}).Key("words").Lang(lang).Style(style.FontSize(st.size), style.FontWeight(style.Weight(st.weight)), style.LineHeight(st.lineHeight), style.LetterSpacing(-0.4))

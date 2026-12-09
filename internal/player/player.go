@@ -6,7 +6,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"slices"
-	"sync/atomic"
+	"context"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -46,7 +46,7 @@ type Player struct {
 	Cache *Cache
 	// LyricCacheDir caches AMLL word-timed TTML files on disk when set.
 	LyricCacheDir string
-	// AlignLyrics enables background acoustic vocal alignment for LRC-only tracks.
+	// AlignLyrics enables background calibration against the local recording.
 	AlignLyrics bool
 	// Changed, if set, hears that what plays, where it is or whether it
 	// plays changed.
@@ -87,8 +87,7 @@ type Player struct {
 	playing    bool         // what the listener wants: false while paused
 	err        string
 	gen        int          // counts loads, to drop the results of stale ones
-	genAtomic  atomic.Int64 // mirrors gen for lock-free cancellation in background aligners
-	alignedGen int          // gen already scheduled for acoustic lyric alignment
+	alignCancel context.CancelFunc // cancels the active lyric analysis and model process
 
 	lyrics       []lyrics.Line
 	lyricsLoaded bool
@@ -677,6 +676,7 @@ func (p *Player) Levels() ([Bands]float32, bool) {
 }
 
 func (p *Player) stop() {
+	p.CancelLyricAlignment()
 	p.scrobble()
 	if out := p.out; out != nil {
 		// Paused first, it fades out over a few milliseconds, rather than
@@ -786,7 +786,6 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 	}
 	p.stop()
 	p.gen++
-	p.genAtomic.Store(int64(p.gen))
 	gen := p.gen
 	p.at = at
 	p.track = &t
