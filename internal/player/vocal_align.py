@@ -128,6 +128,9 @@ def run():
             print(json.dumps(result), flush=True)
         return
 
+    if sys.argv[6] != "analyze":
+        return
+
     global np
     import numpy as np
     import onnxruntime as ort

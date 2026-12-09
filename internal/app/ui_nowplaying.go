@@ -11,7 +11,6 @@ import (
 
 	"mygo-music/internal/lyrics"
 	"mygo-music/internal/music"
-	"mygo-music/internal/player"
 )
 
 var white = style.RGB(255, 255, 255)
@@ -995,9 +994,6 @@ func (a *app) watchTimedIndex(linesFn func() []lyrics.Line, adjust func(lines []
 		cur.Set(shown)
 		if st.playing && raw+1 < len(lines) {
 			wait := max(time.Millisecond, lines[raw+1].At-pos)
-			if !lines[raw+1].Timed && a.ps.track.Peek() != nil && a.ps.track.Peek().ShowID == "" {
-				wait = player.EstimatedLyricWait(wait)
-			}
 			cancel := c.After(wait, func() {
 				tick.Set(tick.Peek() + 1)
 			})
@@ -1241,9 +1237,6 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 										return
 									}
 									wait := wordNextWait(l.Words, pos)
-									if wait > 0 && !l.Timed && a.ps.track.Peek() != nil && a.ps.track.Peek().ShowID == "" {
-										wait = player.EstimatedLyricWait(wait)
-									}
 									if wait < 0 {
 										return
 									}

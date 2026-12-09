@@ -12,7 +12,6 @@ import (
 
 	"mygo-music/internal/lyrics"
 	"mygo-music/internal/music"
-	"mygo-music/internal/player"
 )
 
 // The stage shows lyrics as Folia's classic visualizer does: one line at a
@@ -234,12 +233,6 @@ func (a *app) stage(tr *music.Track, accent func() style.Color) {
 					})
 					ui.OnCleanup(loop.Stop)
 					return
-				}
-				if cur+1 < len(lines) && !lines[cur+1].Timed {
-					until := lines[cur+1].At - pos
-					if until > 0 {
-						wait = min(wait, player.EstimatedLyricWait(until))
-					}
 				}
 				cancel := c.After(wait, func() {
 					tick.Set(tick.Peek() + 1)

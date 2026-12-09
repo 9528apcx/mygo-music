@@ -16,7 +16,7 @@ func (a *app) lyricOffset(tr *music.Track) time.Duration {
 }
 
 func (a *app) lyricPosition(tr *music.Track) time.Duration {
-	return a.pl.LyricPosition(a.lyricOffset(tr))
+	return a.pl.Position() + a.lyricOffset(tr)
 }
 
 func (a *app) setLyricOffset(tr *music.Track, offset time.Duration) {

@@ -63,7 +63,7 @@ func vocalAudioPath(dl *download) (string, func(), error) {
 	return f.Name(), remove, nil
 }
 
-func runVocalAlignment(ctx context.Context, model, path, cache string, lines []lyrics.Line, focus time.Duration, publish func(vocalRow)) {
+func runVocalAlignment(ctx context.Context, model, path, cache string, lines []lyrics.Line, focus time.Duration, analyze bool, publish func(vocalRow)) {
 	python := "python3"
 	if runtime.GOOS == "windows" {
 		python = "pythonw.exe"
@@ -72,9 +72,13 @@ func runVocalAlignment(ctx context.Context, model, path, cache string, lines []l
 	if err != nil {
 		return
 	}
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		return
+	mode, ffmpeg := "cached", ""
+	if analyze {
+		mode = "analyze"
+		ffmpeg, err = exec.LookPath("ffmpeg")
+		if err != nil {
+			return
+		}
 	}
 	rows := slices.Clone(lines)
 	for i := range rows {
@@ -86,7 +90,7 @@ func runVocalAlignment(ctx context.Context, model, path, cache string, lines []l
 	if err != nil {
 		return
 	}
-	cmd := exec.CommandContext(ctx, interpreter, "-I", "-X", "utf8", "-c", vocalWorker, model, path, cache, vocalCacheVersion, ffmpeg)
+	cmd := exec.CommandContext(ctx, interpreter, "-I", "-X", "utf8", "-c", vocalWorker, model, path, cache, vocalCacheVersion, ffmpeg, mode)
 	cmd.Stdin = bytes.NewReader(request)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
@@ -103,30 +107,23 @@ func runVocalAlignment(ctx context.Context, model, path, cache string, lines []l
 }
 
 func applyVocalRow(lines []lyrics.Line, row vocalRow) []lyrics.Line {
-	out := slices.Clone(lines)
-	if !applyVocalRowInPlace(out, row) {
-		return nil
-	}
-	return out
-}
-
-func applyVocalRowInPlace(lines []lyrics.Line, row vocalRow) bool {
 	i := row.Index
 	if i < 0 || i >= len(lines) || len(row.Times) == 0 || len(row.Times) != len(lines[i].Words) {
-		return false
+		return nil
 	}
 	words := slices.Clone(lines[i].Words)
 	for j, pair := range row.Times {
 		if pair[0] < 0 || pair[1] < pair[0] || pair[1] > 24*60*60*1000 || j > 0 && pair[0] < row.Times[j-1][1] {
-			return false
+			return nil
 		}
 		words[j].Start = time.Duration(pair[0]) * time.Millisecond
 		words[j].End = time.Duration(pair[1]) * time.Millisecond
 	}
 	at := words[0].Start
 	if i > 0 && at <= lines[i-1].At || i+1 < len(lines) && at >= lines[i+1].At {
-		return false
+		return nil
 	}
-	lines[i].At, lines[i].End, lines[i].Words, lines[i].Timed = at, words[len(words)-1].End, words, true
-	return true
+	out := slices.Clone(lines)
+	out[i].At, out[i].End, out[i].Words, out[i].Timed = at, words[len(words)-1].End, words, true
+	return out
 }
