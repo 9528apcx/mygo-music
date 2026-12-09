@@ -4,17 +4,24 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
 )
 
 type releaseFeedState struct {
-	list      ui.ListState
+	scroll    *ui.ScrollState
 	loading   bool
 	err       string
 	refreshAt time.Time
 	pending   *music.Browse
+}
+
+func (s *releaseFeedState) init() {
+	if s.scroll == nil {
+		s.scroll = ui.NewScrollState()
+	}
 }
 
 const releaseFeedRefresh = 5 * time.Minute
@@ -39,6 +46,7 @@ func (a *app) loadOlderReleases(lib *library, d *browseData) {
 		return
 	}
 	state.loading, state.err = true, ""
+	bump(lib.pageRev)
 	go func() {
 		page, err := answered(lib.src.Browse(next))
 		a.post(func() {
@@ -48,10 +56,12 @@ func (a *app) loadOlderReleases(lib *library, d *browseData) {
 			}
 			if err != nil {
 				state.err = a.problem(lib, err, T("Couldn't load this page"))
+				bump(lib.pageRev)
 				return
 			}
 			if page.Releases == nil {
 				state.err = T("Couldn't load this page")
+				bump(lib.pageRev)
 				return
 			}
 			seen := make(map[string]bool, len(feed.Items))
@@ -69,71 +79,109 @@ func (a *app) loadOlderReleases(lib *library, d *browseData) {
 			if feed.NextPage == next {
 				feed.NextPage = ""
 			}
+			bump(lib.pageRev)
 		})
 	}()
 }
 
-func (a *app) releaseFeed(c *ui.Context, lib *library, d *browseData) {
+type releaseListItem struct {
+	kind int // 0 header, 1 release, 2 footer
+	idx  int
+	key  string
+	name string
+}
+
+func (a *app) releaseFeed(lib *library, d *browseData) {
+	c := ui.Current()
 	state := d.releases
-	first, last := state.list.Visible()
+	state.init()
 	// Wait until the list returns to the top before replacing the page.
-	if first == 0 && state.pending != nil {
+	ui.Watch(func() bool {
+		return state.scroll.Y() <= 0.5
+	}, func(atTop, _ bool) {
+		if atTop && state.pending != nil {
+			d.page, state.pending = state.pending, nil
+			bump(lib.pageRev)
+		}
+	})
+	atTop := ui.Untrack(state.scroll.Y) <= 0.5
+	if atTop && state.pending != nil {
 		d.page, state.pending = state.pending, nil
-		last = -1
 	}
 	now := c.Now()
 	if state.refreshAt.IsZero() {
 		state.refreshAt = now.Add(releaseFeedRefresh)
 	}
-	if first == 0 && !d.loading && !state.loading {
+	if atTop && !d.loading && !state.loading {
 		if !now.Before(state.refreshAt) {
 			state.refreshAt = now.Add(releaseFeedRefresh)
-			a.loadBrowse(lib, a.route.id, true)
+			a.loadBrowse(lib, a.route.Peek().id, true)
 		}
-		c.After(state.refreshAt.Sub(now))
+		wait := max(time.Second, state.refreshAt.Sub(now))
+		cancel := c.After(wait, func() { bump(lib.pageRev) })
+		ui.OnCleanup(cancel)
 	}
 
 	feed := d.page.Releases
-	if last >= 0 && last >= len(feed.Items)-3 && state.err == "" {
-		a.loadOlderReleases(lib, d)
-	}
-
 	p := a.pal
-	top, bottom := a.insets(c)
-	a.underTop, a.underBottom = true, true
-	ui.Box(c.Key("releases")).Grow(1).Children(func() {
-		ui.List(c.Key(a.route), &state.list, len(feed.Items)+2, func(i int) {
-			switch {
-			case i == 0:
-				ui.Column(c).PaddingX(12).Children(func() {
-					a.startMark(c)
-					a.browseHeader(c, d.page, nil)
+	top, bottom := a.insets()
+	items := make([]releaseListItem, 0, len(feed.Items)+2)
+	items = append(items, releaseListItem{kind: 0, key: "header"})
+	for i, rel := range feed.Items {
+		name := ""
+		if rel.Album != nil {
+			name = rel.Album.Name
+		} else if rel.Track != nil {
+			name = rel.Track.Name
+		}
+		items = append(items, releaseListItem{kind: 1, idx: i, key: releaseKey(rel), name: name})
+	}
+	items = append(items, releaseListItem{kind: 2, key: "footer"})
+
+	ui.Box().Key("releases").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		l := ui.List(items, func(it releaseListItem) releaseListItem { return it }, func(it releaseListItem, _ ui.ListRow) {
+			switch it.kind {
+			case 0:
+				ui.Column().Style(style.Padding(0, 12, 0, 12)).Children(func() {
+					a.browseHeader(d.page, nil)
 				})
-			case i <= len(feed.Items):
-				a.releaseRow(c, lib, feed.Items[i-1])
+			case 1:
+				a.releaseRow(lib, feed.Items[it.idx])
 			default:
-				ui.Column(c).Padding(12).Gap(8).AlignItems(ui.Start).Children(func() {
+				ui.Column().Style(style.Padding(12), style.Gap(8), style.Align(style.Start)).Children(func() {
 					switch {
 					case state.err != "":
-						ui.Text(c, state.err).TextColor(p.muted)
-						if ui.Button(c.Key("retry"), T("Retry")).Clicked() {
+						ui.Text(state.err).Style(style.TextColor(p.muted))
+						ui.Button(T("Retry")).Key("retry").OnClick(func() {
 							a.loadOlderReleases(lib, d)
-						}
+						})
 					case state.loading:
-						a.empty(c, T("Loading more…"))
+						a.empty(T("Loading more…"))
 					case len(feed.Items) == 0 && feed.NextPage == "":
-						a.empty(c, feed.Empty)
+						a.empty(feed.Empty)
 					}
 				})
-				a.endMark(c)
 			}
-		}).Fill().Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(top, 0, bottom, 0)
+		}).NearEnd(3).EndReached(func(int) {
+			if state.err == "" {
+				a.loadOlderReleases(lib, d)
+			}
+		}).Style(
+			style.Width(style.Fill), style.Height(style.Fill),
+			style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12),
+		)
+		l.Key(a.route.Peek()).TrackScroll(state.scroll).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
 
-		a.backToTop(c, &state.list, bottom)
+		a.backToTop(state.scroll, bottom, func() {
+			if state.pending != nil {
+				d.page, state.pending = state.pending, nil
+				bump(lib.pageRev)
+			}
+		})
 	})
 }
 
-func (a *app) releaseRow(c *ui.Context, lib *library, release music.Release) {
+func (a *app) releaseRow(lib *library, release music.Release) {
 	p := a.pal
 	var name, cover string
 	var artists []music.Artist
@@ -148,51 +196,51 @@ func (a *app) releaseRow(c *ui.Context, lib *library, release music.Release) {
 		return
 	}
 
-	row := ui.ButtonBase(c.Key(releaseKey(release))).Label(name).Height(64).PaddingX(12).
-		Gap(12).Radius(10).AlignItems(ui.Center).FocusRing(false)
-	if row.Hovered() {
-		row.Background(p.hover)
-	}
+	row := ui.ButtonBase().Key(releaseKey(release)).Label(name).Style(
+		style.Height(64), style.Padding(0, 12, 0, 12),
+		style.Gap(12), style.Radius(10), style.Align(style.Center),
+		style.Hover(style.Background(p.hover)),
+	).FocusRing(false)
 	switch {
 	case release.Track != nil:
 		track := release.Track
 		row.ContextMenu(a.songItems(track, ""))
 		if track.Unavailable {
-			row.Opacity(0.52)
+			row.Style(style.Opacity(0.52))
 		}
 	case release.Album != nil:
 		row.ContextMenu(a.albumItems(lib, release.Album))
 	}
 	row.Children(func() {
-		a.cover(c, cover, 96, 44, 7)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(4).Children(func() {
-			ui.Text(c, name).FontSize(14).FontWeight(600).SingleLine()
-			ui.RichText(c).FontSize(12).TextColor(p.muted).SingleLine().Children(func() {
+		a.cover(cover, 96, 44, 7)
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+			ui.Text(name).Style(style.FontSize(14), style.FontWeight(600), style.SingleLine(true))
+			ui.RichText(func() {
 				for i, artist := range artists {
 					if i > 0 {
-						ui.Text(c, ", ")
+						ui.Text(", ")
 					}
 					if artist.ID != "" && a.can("artist") {
-						a.link(c.Key(i), artist.Name, p.muted, p.text, route{page: pageArtist, id: artist.ID})
+						a.link(artist.Name, p.muted, p.text, route{page: pageArtist, id: artist.ID})
 					} else {
-						ui.Text(c.Key(i), artist.Name).ContextMenu(artistNameMenu(artist.Name))
+						ui.Text(artist.Name).Key(i).ContextMenu(artistNameMenu(artist.Name))
 					}
 				}
 				if len(artists) > 0 && release.Kind != "" {
-					ui.Text(c, " · ")
+					ui.Text(" · ")
 				}
-				ui.Text(c, release.Kind)
-			})
+				ui.Text(release.Kind)
+			}).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true))
 		})
-		ui.Text(c, release.Released).FontSize(12).FontFeatures("tnum").TextColor(p.muted).SingleLine()
+		ui.Text(release.Released).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(p.muted), style.SingleLine(true))
 	})
-	if row.Clicked() {
+	row.OnClick(func() {
 		if release.Album != nil && a.can("album") {
 			a.open(route{page: pageAlbum, id: release.Album.ID})
 		} else if track := release.Track; track != nil && !track.Unavailable {
 			a.pl.PlayTrack([]music.Track{*track}, 0)
 		}
-	}
+	})
 }
 
 func albumArtistNames(al *music.Album) string {
@@ -208,17 +256,19 @@ func albumArtistNames(al *music.Album) string {
 // albumItems builds the context menu for an album or grouped single release row.
 func (a *app) albumItems(lib *library, al *music.Album) func(m *ui.Menu) {
 	return func(m *ui.Menu) {
-		if m.Item(T("Copy Album Name")).Chosen() {
+		m.Item(T("Copy Album Name")).OnClick(func() {
 			copyText(al.Name)
-		}
-		if names := albumArtistNames(al); names != "" && m.Item(T("Copy Album and Artists")).Chosen() {
-			copyText(al.Name + " - " + names)
+		})
+		if names := albumArtistNames(al); names != "" {
+			m.Item(T("Copy Album and Artists")).OnClick(func() {
+				copyText(al.Name + " - " + names)
+			})
 		}
 		if writer := noteWriter(lib); writer != nil && al.ID != "" && !strings.HasPrefix(al.ID, "show:") {
 			m.Separator()
-			if m.Item(T("Share to Music Notes")).Chosen() {
+			m.Item(T("Share to Music Notes")).OnClick(func() {
 				a.openMusicNote(lib, writer, "album", al.ID, al.Name)
-			}
+			})
 		}
 		linked := al.ID != "" && lib.can("album")
 		for _, ar := range al.Artists {
@@ -228,12 +278,17 @@ func (a *app) albumItems(lib *library, al *music.Album) func(m *ui.Menu) {
 			m.Separator()
 		}
 		for _, ar := range al.Artists {
-			if ar.ID != "" && lib.can("artist") && m.Item(Tf("Go to Artist: %s", ar.Name)).Chosen() {
-				a.openArtist(lib.id, ar.ID)
+			ar := ar
+			if ar.ID != "" && lib.can("artist") {
+				m.Item(Tf("Go to Artist: %s", ar.Name)).OnClick(func() {
+					a.openArtist(lib.id, ar.ID)
+				})
 			}
 		}
-		if al.ID != "" && lib.can("album") && m.Item(Tf("Go to Album: %s", al.Name)).Chosen() {
-			a.openPage(route{page: pageAlbum, src: lib.id, id: al.ID})
+		if al.ID != "" && lib.can("album") {
+			m.Item(Tf("Go to Album: %s", al.Name)).OnClick(func() {
+				a.openPage(route{page: pageAlbum, src: lib.id, id: al.ID})
+			})
 		}
 	}
 }

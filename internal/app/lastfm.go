@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/lastfm"
@@ -23,19 +24,33 @@ var openExternalURL = mygo.Shell.OpenExternal
 var lastfmPollInterval = 2500 * time.Millisecond
 
 type lastfmState struct {
-	client       *lastfm.Client
-	queue        *lastfm.Queue
-	authCancel   context.CancelFunc
-	authWaiting  bool
-	authErr      string
-	status       string
-	flushing     bool
-	apiKeyBuf    string
-	secretBuf    string
-	bufsLoaded   bool
+	client      *lastfm.Client
+	queue       *lastfm.Queue
+	authCancel  context.CancelFunc
+	authWaiting bool
+	authErr     string
+	status      string
+	flushing    bool
+	apiKeyBuf   *ui.Signal[string]
+	secretBuf   *ui.Signal[string]
+	bufsLoaded  bool
+	rev         *ui.Signal[int]
+}
+
+func (l *lastfmState) init() {
+	if l.apiKeyBuf == nil {
+		l.apiKeyBuf = ui.NewSignal("")
+	}
+	if l.secretBuf == nil {
+		l.secretBuf = ui.NewSignal("")
+	}
+	if l.rev == nil {
+		l.rev = ui.NewSignal(0)
+	}
 }
 
 func (a *app) initLastFM() {
+	a.lastfm.init()
 	if a.lastfm.client == nil {
 		a.lastfm.client = &lastfm.Client{}
 	}
@@ -102,6 +117,7 @@ func (a *app) lastfmNowPlaying(t music.Track) {
 			if errors.As(err, &apiErr) && apiErr.Code == lastfm.ErrCodeInvalidSessionKey {
 				a.post(func() {
 					a.lastfm.status = T("Last.fm session expired. Please sign in again.")
+					bump(a.lastfm.rev)
 				})
 			}
 		}
@@ -123,6 +139,7 @@ func (a *app) lastfmScrobble(t music.Track, startedAt time.Time, elapsed time.Du
 		return
 	}
 	a.lastfm.queue.Enqueue(lt)
+	bump(a.lastfm.rev)
 	a.flushLastFM()
 }
 
@@ -131,6 +148,7 @@ func (a *app) flushLastFM() {
 		return
 	}
 	a.lastfm.flushing = true
+	bump(a.lastfm.rev)
 	creds := a.lastfmCreds()
 	queue := a.lastfm.queue
 	go func() {
@@ -144,23 +162,28 @@ func (a *app) flushLastFM() {
 				var apiErr *lastfm.APIError
 				if errors.As(err, &apiErr) && apiErr.Code == lastfm.ErrCodeInvalidSessionKey {
 					a.lastfm.status = T("Last.fm session expired. Please sign in again.")
+					bump(a.lastfm.rev)
 					return
 				}
 				a.lastfm.status = T("Waiting to retry queued scrobbles")
+				bump(a.lastfm.rev)
 				return
 			}
 			if sent > 0 {
 				a.lastfm.status = Tf("Synced %s", time.Now().Format("15:04"))
 			}
+			bump(a.lastfm.rev)
 		})
 	}()
 }
 
 func (a *app) startLastFMAuth() {
+	a.lastfm.init()
 	a.commitLastFMInputs()
 	creds := a.lastfmCreds()
 	if creds.APIKey == "" || creds.SharedSecret == "" {
 		a.lastfm.authErr = T("Enter both API Key and Shared Secret first")
+		bump(a.lastfm.rev)
 		return
 	}
 	if a.lastfm.client == nil {
@@ -172,6 +195,7 @@ func (a *app) startLastFMAuth() {
 	a.lastfm.authWaiting = true
 	a.lastfm.authErr = ""
 	a.lastfm.status = ""
+	bump(a.lastfm.rev)
 	client := a.lastfm.client
 	pollEvery := lastfmPollInterval
 
@@ -186,6 +210,7 @@ func (a *app) startLastFMAuth() {
 				a.lastfm.authWaiting = false
 				a.lastfm.authCancel = nil
 				a.lastfm.authErr = Tf("Couldn't start Last.fm sign-in: %s", err.Error())
+				bump(a.lastfm.rev)
 			})
 			return
 		}
@@ -197,6 +222,7 @@ func (a *app) startLastFMAuth() {
 				a.lastfm.authWaiting = false
 				a.lastfm.authCancel = nil
 				a.lastfm.authErr = Tf("Couldn't open browser: %s", err.Error())
+				bump(a.lastfm.rev)
 			})
 			return
 		}
@@ -215,6 +241,7 @@ func (a *app) startLastFMAuth() {
 					if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 						a.lastfm.authErr = T("Last.fm sign-in timed out")
 					}
+					bump(a.lastfm.rev)
 				})
 				return
 			case <-ticker.C:
@@ -231,6 +258,7 @@ func (a *app) startLastFMAuth() {
 						a.lastfm.authWaiting = false
 						a.lastfm.authCancel = nil
 						a.lastfm.authErr = Tf("Last.fm sign-in failed: %s", err.Error())
+						bump(a.lastfm.rev)
 					})
 					return
 				}
@@ -243,6 +271,8 @@ func (a *app) startLastFMAuth() {
 					a.settings.LastFMSessionKey = sess.Key
 					a.settings.LastFMEnabled = true
 					a.settings.save()
+					bump(a.settingsRev)
+					bump(a.lastfm.rev)
 					a.flushLastFM()
 				})
 				return
@@ -257,6 +287,7 @@ func (a *app) cancelLastFMAuth() {
 		a.lastfm.authCancel = nil
 	}
 	a.lastfm.authWaiting = false
+	bump(a.lastfm.rev)
 }
 
 func (a *app) disconnectLastFM() {
@@ -266,93 +297,119 @@ func (a *app) disconnectLastFM() {
 	a.lastfm.authErr = ""
 	a.lastfm.status = ""
 	a.settings.save()
+	bump(a.settingsRev)
+	bump(a.lastfm.rev)
 }
 
 func (a *app) commitLastFMInputs() {
 	if !a.lastfm.bufsLoaded {
 		return
 	}
-	key := strings.TrimSpace(a.lastfm.apiKeyBuf)
-	secret := strings.TrimSpace(a.lastfm.secretBuf)
+	key := strings.TrimSpace(a.lastfm.apiKeyBuf.Peek())
+	secret := strings.TrimSpace(a.lastfm.secretBuf.Peek())
 	if key != a.settings.LastFMAPIKey || secret != a.settings.LastFMSharedSecret {
 		a.settings.LastFMAPIKey = key
 		a.settings.LastFMSharedSecret = secret
 		a.settings.save()
+		bump(a.settingsRev)
+		bump(a.lastfm.rev)
 	}
 }
 
-func (a *app) lastfmSettings(c *ui.Context, row settingsRow, block settingsBlock, p palette) {
-	if !a.lastfm.bufsLoaded {
-		a.lastfm.apiKeyBuf = a.settings.LastFMAPIKey
-		a.lastfm.secretBuf = a.settings.LastFMSharedSecret
-		a.lastfm.bufsLoaded = true
+func (a *app) ensureLastFMInputs() {
+	if a.lastfm.apiKeyBuf == nil {
+		a.lastfm.apiKeyBuf = ui.NewSignal(a.settings.LastFMAPIKey)
 	}
+	if a.lastfm.secretBuf == nil {
+		a.lastfm.secretBuf = ui.NewSignal(a.settings.LastFMSharedSecret)
+	}
+	if a.lastfm.rev == nil {
+		a.lastfm.rev = ui.NewSignal(0)
+	}
+	a.lastfm.bufsLoaded = true
+}
+
+func (a *app) lastfmSettings(row settingsRow, block settingsBlock, p palette) {
+	a.ensureLastFMInputs()
 
 	row(T("Scrobble to Last.fm"), T("Automatically send played songs and album info to Last.fm across all music sources"), func() {
-		if ui.Switch(c.Key("lastfm-enabled"), &a.settings.LastFMEnabled).Label(T("Scrobble to Last.fm")).Changed() {
-			a.settings.save()
-			if a.lastfmReady() {
-				a.flushLastFM()
-			}
-		}
-	})
-
-	signedIn := a.settings.LastFMSessionKey != "" && a.settings.LastFMUser != ""
-	accDesc := T("Sign in via your browser to link your Last.fm account")
-	if signedIn {
-		accDesc = Tf("Signed in as %s", a.settings.LastFMUser)
-		if a.lastfm.status != "" {
-			accDesc += " · " + a.lastfm.status
-		}
-	} else if a.lastfm.authWaiting {
-		accDesc = T("Approve access in your browser; MyGo will finish automatically…")
-	} else if a.lastfm.authErr != "" {
-		accDesc = a.lastfm.authErr
-	}
-
-	row(T("Last.fm Account"), accDesc, func() {
-		switch {
-		case signedIn:
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if a.lastfm.queue != nil && a.lastfm.queue.Len() > 0 {
-					if ui.Button(c.Key("lastfm-flush"), Tf("Sync (%d)", a.lastfm.queue.Len())).Disabled(a.lastfm.flushing).Clicked() {
-						a.flushLastFM()
-					}
-				}
-				if ui.Button(c.Key("lastfm-sign-out"), T("Sign Out")).Clicked() {
-					a.disconnectLastFM()
+		settingsSwitch("lastfm-enabled", T("Scrobble to Last.fm"),
+			func() bool { a.settingsRev.Get(); return a.settings.LastFMEnabled },
+			nil,
+			func(v bool) {
+				a.settings.LastFMEnabled = v
+				a.settings.save()
+				bump(a.settingsRev)
+				if a.lastfmReady() {
+					a.flushLastFM()
 				}
 			})
-		case a.lastfm.authWaiting:
-			if ui.Button(c.Key("lastfm-cancel"), T("Cancel")).Clicked() {
-				a.cancelLastFMAuth()
+	})
+
+	block(T("Last.fm Account")+" "+T("Sign in via your browser to link your Last.fm account"), func() {
+		ui.Dynamic(func() {
+			a.lastfm.rev.Get()
+			a.settingsRev.Get()
+			signedIn := a.settings.LastFMSessionKey != "" && a.settings.LastFMUser != ""
+			accDesc := T("Sign in via your browser to link your Last.fm account")
+			if signedIn {
+				accDesc = Tf("Signed in as %s", a.settings.LastFMUser)
+				if a.lastfm.status != "" {
+					accDesc += " · " + a.lastfm.status
+				}
+			} else if a.lastfm.authWaiting {
+				accDesc = T("Approve access in your browser; MyGo will finish automatically…")
+			} else if a.lastfm.authErr != "" {
+				accDesc = a.lastfm.authErr
 			}
-		default:
-			ready := strings.TrimSpace(a.lastfm.apiKeyBuf) != "" && strings.TrimSpace(a.lastfm.secretBuf) != ""
-			if ui.PrimaryButton(c.Key("lastfm-sign-in"), T("Sign In")).Disabled(!ready).Clicked() {
-				a.startLastFMAuth()
-			}
-		}
+
+			settingsRowView(p, T("Last.fm Account"), accDesc, func() {
+				switch {
+				case signedIn:
+					ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+						if a.lastfm.queue != nil && a.lastfm.queue.Len() > 0 {
+							ui.Button(Tf("Sync (%d)", a.lastfm.queue.Len())).Key("lastfm-flush").
+								Disabled(a.lastfm.flushing).OnClick(func() {
+								a.flushLastFM()
+							})
+						}
+						ui.Button(T("Sign Out")).Key("lastfm-sign-out").OnClick(func() {
+							a.disconnectLastFM()
+						})
+					})
+				case a.lastfm.authWaiting:
+					ui.Button(T("Cancel")).Key("lastfm-cancel").OnClick(func() {
+						a.cancelLastFMAuth()
+					})
+				default:
+					ui.PrimaryButton(T("Sign In")).Key("lastfm-sign-in").Disabled(func() bool {
+						return strings.TrimSpace(a.lastfm.apiKeyBuf.Get()) == "" || strings.TrimSpace(a.lastfm.secretBuf.Get()) == ""
+					}).OnClick(func() {
+						a.startLastFMAuth()
+					})
+				}
+			})
+		})
 	})
 
 	block(T("API Key")+" "+T("Shared Secret")+" Last.fm", func() {
-		ui.Column(c).Padding(12, 16).Gap(12).Children(func() {
-			ui.Column(c).Gap(4).Children(func() {
-				ui.Text(c, T("API Key")).FontSize(12.5).FontWeight(500)
-				in := ui.TextInput(c.Key("lastfm-api-key"), &a.lastfm.apiKeyBuf).AlignSelf(ui.Start).Width(340).MaxWidthPercent(100).Label(T("API Key")).FontSize(13)
-				if in.Submitted() || (!in.Focused() && strings.TrimSpace(a.lastfm.apiKeyBuf) != a.settings.LastFMAPIKey) {
-					a.commitLastFMInputs()
-				}
+		ui.Column().Style(style.Padding(12, 16), style.Gap(12)).Children(func() {
+			ui.Column().Style(style.Gap(4)).Children(func() {
+				ui.Text(T("API Key")).Style(style.FontSize(12.5), style.FontWeight(500))
+				ui.TextInput(a.lastfm.apiKeyBuf).OnSubmit(a.commitLastFMInputs).
+					Key("lastfm-api-key").Label(T("API Key")).
+					Style(style.AlignSelf(style.Start), style.Width(340), style.MaxWidth(style.Percent(100)), style.FontSize(13)).
+					OnFocusLeave(a.commitLastFMInputs)
 			})
-			ui.Column(c).Gap(4).Children(func() {
-				ui.Text(c, T("Shared Secret")).FontSize(12.5).FontWeight(500)
-				in := ui.TextInput(c.Key("lastfm-secret"), &a.lastfm.secretBuf).AlignSelf(ui.Start).Width(340).MaxWidthPercent(100).Label(T("Shared Secret")).FontSize(13)
-				if in.Submitted() || (!in.Focused() && strings.TrimSpace(a.lastfm.secretBuf) != a.settings.LastFMSharedSecret) {
-					a.commitLastFMInputs()
-				}
+			ui.Column().Style(style.Gap(4)).Children(func() {
+				ui.Text(T("Shared Secret")).Style(style.FontSize(12.5), style.FontWeight(500))
+				ui.TextInput(a.lastfm.secretBuf).OnSubmit(a.commitLastFMInputs).
+					Key("lastfm-secret").Label(T("Shared Secret")).
+					Style(style.AlignSelf(style.Start), style.Width(340), style.MaxWidth(style.Percent(100)), style.FontSize(13)).
+					OnFocusLeave(a.commitLastFMInputs)
 			})
-			ui.Text(c, T("Credentials are stored locally in settings.json and never committed. Podcasts are excluded from scrobbling.")).
-				FontSize(11.5).TextColor(p.muted).LineHeight(1.4)
+			ui.Text(T("Credentials are stored locally in settings.json and never committed. Podcasts are excluded from scrobbling.")).
+				Style(style.FontSize(11.5), style.TextColor(p.muted), style.LineHeight(1.4))
 		})
 	})
 }

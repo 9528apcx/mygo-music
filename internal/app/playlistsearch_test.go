@@ -28,10 +28,10 @@ func TestPlaylistDetailsAndComments(t *testing.T) {
 	if _, ok := tt.Find(pl.Description); !ok {
 		t.Fatal("the full description is missing")
 	}
-	tt.Scroll(650, 495, 0, 630)
+	tt.Scroll(ui.Point{X: 650, Y: 495}, 0, 630)
 	tt.Advance(time.Second)
 	tt.Frame()
-	if a.pageScroll.Y < 200 {
+	if a.pageScroll.Y() < 200 {
 		t.Fatal("the long description would not scroll")
 	}
 	if err := tt.Click("Comments"); err != nil {
@@ -53,10 +53,10 @@ func TestPlaylistDetailsAndComments(t *testing.T) {
 	if !ok {
 		t.Fatal("the author is missing")
 	}
-	tt.ClickAt(author.X+4, author.Y+author.H/2)
+	tt.ClickAt(ui.Point{X: author.X + 4, Y: author.Y + author.H/2})
 	tt.Frame()
-	if a.route.page != pageBrowse || a.route.id != "user?id=73" {
-		t.Fatalf("opened %+v instead of the author's profile", a.route)
+	if a.route.Peek().page != pageBrowse || a.route.Peek().id != "user?id=73" {
+		t.Fatalf("opened %+v instead of the author's profile", a.route.Peek())
 	}
 }
 
@@ -95,7 +95,7 @@ func TestPlaylistBackToTop(t *testing.T) {
 	}
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
-	tt.Scroll(700, 500, 0, 1500)
+	tt.Scroll(ui.Point{X: 700, Y: 500}, 0, 1500)
 	tt.Frame()
 	if err := tt.Click("Back to Top"); err != nil {
 		t.Fatal(err)

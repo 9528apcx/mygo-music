@@ -25,7 +25,7 @@ func TestSongMenuPlaysNext(t *testing.T) {
 	a.pl.Cue([]music.Track{upcoming, current})
 	a.pl.ToggleShuffle()
 	a.playlists["42"] = &music.Playlist{ID: "42", Tracks: []music.Track{picked}}
-	a.route = route{page: pagePlaylist, src: "fake", id: "42"}
+	a.route.Set(route{page: pagePlaylist, src: "fake", id: "42"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 
@@ -62,7 +62,7 @@ func TestSongMenuCopies(t *testing.T) {
 	tr.URL = "https://example.com/song/1859"
 	a.pl.Cue([]music.Track{tr})
 	a.pl.SetLyrics(nil)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -97,7 +97,7 @@ func TestSongMenuOnRightClick(t *testing.T) {
 	linked := song("2", "宝船", "DOUDOU")
 	linked.URL = "https://example.com/song/2"
 	a.playlists["42"] = &music.Playlist{ID: "42", Name: "飙升榜", Tracks: []music.Track{song("1", "一张相片", "林宥嘉"), linked}}
-	a.route = route{page: pagePlaylist, src: "fake", id: "42"}
+	a.route.Set(route{page: pagePlaylist, src: "fake", id: "42"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 
@@ -130,7 +130,7 @@ func TestSongMenuGoesToPages(t *testing.T) {
 	a := newTestApp()
 	tr := music.Track{ID: "1", Name: "宝船", Artists: []music.Artist{{ID: "12", Name: "DOUDOU"}}, Album: music.Album{ID: "8", Name: "迷跡波"}, Duration: 200000}
 	a.playlists["42"] = &music.Playlist{ID: "42", Name: "飙升榜", Tracks: []music.Track{tr}}
-	a.route = route{page: pagePlaylist, src: "fake", id: "42"}
+	a.route.Set(route{page: pagePlaylist, src: "fake", id: "42"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 
@@ -140,8 +140,8 @@ func TestSongMenuGoesToPages(t *testing.T) {
 	if err := tt.ChooseMenuItem("Go to Artist: DOUDOU"); err != nil {
 		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 	}
-	if a.route != (route{page: pageArtist, src: "fake", id: "12"}) {
-		t.Fatalf("went to %+v", a.route)
+	if a.route.Get() != (route{page: pageArtist, src: "fake", id: "12"}) {
+		t.Fatalf("went to %+v", a.route.Get())
 	}
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()
@@ -180,7 +180,7 @@ func TestSongMenuDownloads(t *testing.T) {
 		return &music.Stream{URL: srv.URL, Type: "mp3"}, nil
 	}
 	a.playlists["42"] = &music.Playlist{ID: "42", Name: "飙升榜", Tracks: []music.Track{song("1", "Back in Black", "AC/DC")}}
-	a.route = route{page: pagePlaylist, src: "fake", id: "42"}
+	a.route.Set(route{page: pagePlaylist, src: "fake", id: "42"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 
@@ -193,7 +193,7 @@ func TestSongMenuDownloads(t *testing.T) {
 	if name := wait(t, suggested, "where to save it"); name != "AC_DC - Back in Black.mp3" {
 		t.Errorf("suggested %q", name)
 	}
-	until(t, ch, func() bool { return strings.HasPrefix(a.toast, "Downloaded") })
+	until(t, ch, func() bool { return strings.HasPrefix(a.toast.Get(), "Downloaded") })
 	if b, _ := os.ReadFile(filepath.Join(dir, "picked.mp3")); string(b) != "the song" {
 		t.Errorf("saved %q", b)
 	}
@@ -204,7 +204,7 @@ func TestSongMenuDownloadsOnlyWhatStreams(t *testing.T) {
 	a := newTestApp()
 	fake(a).info.Playback = music.PlaybackRemote
 	a.playlists["42"] = &music.Playlist{ID: "42", Name: "飙升榜", Tracks: []music.Track{song("1", "宝船", "DOUDOU")}}
-	a.route = route{page: pagePlaylist, src: "fake", id: "42"}
+	a.route.Set(route{page: pagePlaylist, src: "fake", id: "42"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 

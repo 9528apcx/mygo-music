@@ -18,7 +18,7 @@ func TestChartAlbumOpensDirectly(t *testing.T) {
 	ch := posts(a)
 	const chartID, entry = "example-chart", "chart-entry?title=Matched"
 	view := route{page: pageBrowse, src: a.library.id, id: chartID}
-	a.route = view
+	a.route.Set(view)
 	a.browses[chartID] = &browseData{page: &music.Browse{Sections: []music.Section{{
 		Links: []music.Link{{Title: "Matched", Page: entry, Rank: 1}},
 	}}}, at: time.Now()}
@@ -39,8 +39,8 @@ func TestChartAlbumOpensDirectly(t *testing.T) {
 		t.Fatal(err)
 	}
 	runPost(t, ch)
-	if a.route.page != pageAlbum || a.route.id != "47" {
-		t.Fatalf("first click landed on %+v", a.route)
+	if a.route.Peek().page != pageAlbum || a.route.Peek().id != "47" {
+		t.Fatalf("first click landed on %+v", a.route.Peek())
 	}
 	if len(a.history) == 0 || a.history[len(a.history)-1] != view {
 		t.Fatalf("chart was not the previous page: %+v", a.history)
@@ -53,7 +53,7 @@ func TestChartClickRetriesAfterBackgroundLookupFailure(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
 	const chartID, entry = "example-chart", "chart-entry?title=Later&artist=Band&kind=albums"
-	a.route = route{page: pageBrowse, src: a.library.id, id: chartID}
+	a.route.Set(route{page: pageBrowse, src: a.library.id, id: chartID})
 	a.browses[chartID] = &browseData{page: &music.Browse{Sections: []music.Section{{
 		Links: []music.Link{{Title: "Later", Subtitle: "Band", Page: entry, Rank: 88}},
 	}}}, at: time.Now()}
@@ -80,8 +80,8 @@ func TestChartClickRetriesAfterBackgroundLookupFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	runPost(t, ch)
-	if a.route.page != pageAlbum || a.route.id != "88" {
-		t.Fatalf("click after background failure landed on %+v (err=%q)", a.route, a.browses[entry].err)
+	if a.route.Peek().page != pageAlbum || a.route.Peek().id != "88" {
+		t.Fatalf("click after background failure landed on %+v (err=%q)", a.route.Peek(), a.browses[entry].err)
 	}
 }
 
@@ -104,8 +104,8 @@ func TestBrowseOpensExternalChart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if a.route.page != pageHome || len(opened) != 1 || opened[0] != target {
-		t.Fatalf("opened %v, route %+v", opened, a.route)
+	if a.route.Peek().page != pageHome || len(opened) != 1 || opened[0] != target {
+		t.Fatalf("opened %v, route %+v", opened, a.route.Peek())
 	}
 }
 
@@ -134,7 +134,7 @@ func TestBrowseImportsLocalChart(t *testing.T) {
 		}}}, nil
 	}
 	a.library.src = source
-	a.route = route{page: pageBrowse, id: id, src: a.library.id}
+	a.route.Set(route{page: pageBrowse, id: id, src: a.library.id})
 	a.browses[id] = &browseData{page: chart, at: time.Now()}
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.Frame()
@@ -163,8 +163,10 @@ func localApp(t *testing.T) *app {
 	a := newTestApp()
 	a.local = local.New(t.TempDir())
 	a.libs = nil
+	a.allLibs = nil
 	a.library = addFake(a, a.local)
-	a.route = route{page: pageHome, src: local.ID}
+	a.libSig.Set(a.library)
+	a.route.Set(route{page: pageHome, src: local.ID})
 	return a
 }
 
@@ -190,16 +192,16 @@ func TestHomeShowsTheSourcesSections(t *testing.T) {
 	if err := tt.Click("迷跡波"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route != (route{page: pageAlbum, src: "fake", id: "8"}) {
-		t.Fatalf("the album's card opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageAlbum, src: "fake", id: "8"}) {
+		t.Fatalf("the album's card opened %+v", a.route.Peek())
 	}
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()
 	if err := tt.Click("飙升榜"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route != (route{page: pagePlaylist, src: "fake", id: "42"}) {
-		t.Fatalf("the playlist's card opened %+v", a.route)
+	if a.route.Peek() != (route{page: pagePlaylist, src: "fake", id: "42"}) {
+		t.Fatalf("the playlist's card opened %+v", a.route.Peek())
 	}
 }
 
@@ -215,7 +217,7 @@ func TestBrowseCanFollowUser(t *testing.T) {
 	const pageID = "user?id=73"
 	profile := &music.BrowseUser{ID: "73"}
 	a.library.browses[pageID] = &browseData{page: &music.Browse{Title: "Listener", User: profile}}
-	a.route = route{page: pageBrowse, src: "fake", id: pageID}
+	a.route.Set(route{page: pageBrowse, src: "fake", id: pageID})
 	tt := ui.NewTester(a.view, 880, 660)
 	tt.Frame()
 	if err := tt.Click("Follow"); err != nil {
@@ -281,8 +283,8 @@ func TestSeeAllOpensBrowsePage(t *testing.T) {
 		t.Fatal(err)
 	}
 	browse := route{page: pageBrowse, src: "fake", id: "albums"}
-	if a.route != browse {
-		t.Fatalf("opened %+v", a.route)
+	if a.route.Peek() != browse {
+		t.Fatalf("opened %+v", a.route.Peek())
 	}
 	if page := wait(t, asked, "the page"); page != "albums" {
 		t.Fatalf("asked for %q", page)
@@ -295,13 +297,13 @@ func TestSeeAllOpensBrowsePage(t *testing.T) {
 
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()
-	if a.route != (route{page: pageHome, src: "fake"}) {
-		t.Fatalf("back went to %+v", a.route)
+	if a.route.Peek() != (route{page: pageHome, src: "fake"}) {
+		t.Fatalf("back went to %+v", a.route.Peek())
 	}
 	tt.Key(0, ui.KeyForward)
 	tt.Frame()
-	if a.route != browse {
-		t.Fatalf("forward went to %+v", a.route)
+	if a.route.Peek() != browse {
+		t.Fatalf("forward went to %+v", a.route.Peek())
 	}
 	if _, ok := tt.Find("Page albums"); !ok || len(asked) > 0 {
 		t.Errorf("shows %q, asked %d more", tt.Texts(), len(asked))
@@ -345,8 +347,8 @@ func TestLinkOpensBrowsePage(t *testing.T) {
 	if err := tt.Click("Calm"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route != (route{page: pageBrowse, src: "fake", id: "calm"}) {
-		t.Fatalf("opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageBrowse, src: "fake", id: "calm"}) {
+		t.Fatalf("opened %+v", a.route.Peek())
 	}
 	wait(t, asked, "the page")
 	runPost(t, ch)
@@ -369,13 +371,14 @@ func TestNavItemOpensBrowsePage(t *testing.T) {
 	if err := tt.Click("Top Songs"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route != (route{page: pageBrowse, src: "fake", id: "top"}) {
-		t.Fatalf("opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageBrowse, src: "fake", id: "top"}) {
+		t.Fatalf("opened %+v", a.route.Peek())
 	}
 	if page := wait(t, asked, "the page"); page != "top" {
 		t.Fatalf("asked for %q", page)
 	}
 	without(a, "browse")
+	bump(a.libsRev)
 	tt.Frame()
 	if _, ok := tt.Find("Top Songs"); ok {
 		t.Error("the entry stayed without browsing")
@@ -412,8 +415,8 @@ func TestNavigationIsTheSidebar(t *testing.T) {
 	if err := tt.Click("My FM"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route.page != pageStations {
-		t.Fatalf("opened %+v", a.route)
+	if a.route.Peek().page != pageStations {
+		t.Fatalf("opened %+v", a.route.Peek())
 	}
 	if _, ok := tt.Find("Liked Songs"); ok {
 		t.Error("an entry the source didn't list")
@@ -435,7 +438,7 @@ func TestHomeFallsBackToRecentAndPlaylists(t *testing.T) {
 	a.loadHome(a.library)
 	a.loadMine(a.library)
 	until(t, ch, func() bool { return len(a.recent) > 0 && len(a.mine) > 0 })
-	a.mineCollapsed = true // for the card to be the one thing showing it
+	a.mineCollapsed.Set(true) // for the card to be the one thing showing it
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if err := tt.Click("一"); err != nil {
@@ -447,8 +450,8 @@ func TestHomeFallsBackToRecentAndPlaylists(t *testing.T) {
 	if err := tt.Click("通勤"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route != (route{page: pagePlaylist, src: "fake", id: "10"}) {
-		t.Errorf("opened %+v", a.route)
+	if a.route.Peek() != (route{page: pagePlaylist, src: "fake", id: "10"}) {
+		t.Errorf("opened %+v", a.route.Peek())
 	}
 }
 
@@ -465,7 +468,7 @@ func TestHomeWaitsForTheSourcesOwn(t *testing.T) {
 		return &music.Browse{Sections: []music.Section{{Title: "推荐歌单", Playlists: []music.Playlist{{ID: "20", Name: "夜跑"}}}}}, nil
 	}
 	fake(a).playlists = func() ([]music.Playlist, error) { return []music.Playlist{{ID: "10", Name: "通勤", Mine: true}}, nil }
-	a.mineCollapsed = true // for the sidebar not to list it either
+	a.mineCollapsed.Set(true) // for the sidebar not to list it either
 	a.loadHome(a.library)
 	a.loadMine(a.library)
 	until(t, ch, func() bool { return len(a.mine) > 0 })
@@ -512,7 +515,7 @@ func TestHomeEmptyState(t *testing.T) {
 	if err := tt.Click("Sign In"); err != nil {
 		t.Fatal(err)
 	}
-	if !a.signIn.open || a.signIn.lib != a.library {
+	if !a.signIn.open.Peek() || a.signIn.lib != a.library {
 		t.Errorf("the dialog is %+v", a.signIn)
 	}
 }
@@ -559,7 +562,7 @@ func TestLibraryChangedReloadsWhatShows(t *testing.T) {
 	a.browses["top"] = &browseData{page: &music.Browse{Title: "Old"}}
 	a.browses["other"] = &browseData{page: &music.Browse{Title: "Other"}}
 	a.home = &music.Browse{Sections: []music.Section{{Title: "Old Home"}}}
-	a.route = route{page: pageBrowse, src: "fake", id: "top"}
+	a.route.Set(route{page: pageBrowse, src: "fake", id: "top"})
 
 	a.libraryChanged(a.library)
 	if a.home == nil || a.browses["top"].page == nil || a.browses["top"].page.Title != "Old" {

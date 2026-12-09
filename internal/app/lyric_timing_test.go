@@ -19,9 +19,10 @@ func TestLyricTimingControls(t *testing.T) {
 	for _, pane := range []int{paneLyrics, paneStage} {
 		a, tt, _ := playingApp()
 		a.settings.path = filepath.Join(t.TempDir(), "settings.json")
-		a.nowPlaying, a.npPane = true, pane
+		a.nowPlaying.Set(true)
+		a.npPane.Set(pane)
 		a.pl.Seek(9750 * time.Millisecond)
-		tt.Move(600, 400)
+		tt.MoveTo(ui.Point{X: 600, Y: 400})
 		tt.Advance(time.Second)
 		tr := a.pl.Current()
 		for _, step := range []struct {
@@ -94,11 +95,12 @@ func TestLyricTimingFrames(t *testing.T) {
 	for _, size := range [][2]int{{1180, 780}, {600, 1000}} {
 		for _, pane := range []int{paneLyrics, paneStage} {
 			a, _, _ := playingApp()
-			a.nowPlaying, a.npPane = true, pane
+			a.nowPlaying.Set(true)
+			a.npPane.Set(pane)
 			a.setLyricOffset(a.pl.Current(), -1500*time.Millisecond)
 			a.pl.Hold(12 * time.Second)
-			tt := ui.NewTester(a.view, size[0], size[1])
-			tt.Move(300, 300)
+			tt := ui.NewTester(a.view, float32(size[0]), float32(size[1]))
+			tt.MoveTo(ui.Point{X: 300, Y: 300})
 			settled(tt)
 			saveFrame(t, dir, fmt.Sprintf("lyric-sync-%d-%d.png", pane, size[0]), tt.Image())
 		}
@@ -113,7 +115,7 @@ func TestLyricTimingSeek(t *testing.T) {
 	a.pl.SetLyrics(lyrics.Build("[00:00.20]First line\n[00:10.00]Second line", ""))
 	a.pl.Hold(time.Second)
 	a.setLyricOffset(&tr, 500*time.Millisecond)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	settled(tt)
 	if err := tt.Click("Second line"); err != nil {

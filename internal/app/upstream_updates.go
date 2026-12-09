@@ -38,10 +38,14 @@ func upstreamCommits(client *http.Client, repo string) (int, error) {
 	return *comparison.Ahead, nil
 }
 
-func (a *app) upstreamUpdateRows(c *ui.Context, row settingsRow, p palette) {
+func (a *app) upstreamUpdateRows(row settingsRow, p palette) {
 	row(T("Upstream Updates"), T("Check for upstream changes that have not reached the custom branch"), func() {
-		if ui.Button(c.Key("check-upstream"), T("Check Upstream")).Disabled(a.checkingUpstream).Clicked() {
+		ui.Button(T("Check Upstream")).Key("check-upstream").Disabled(func() bool {
+			a.updaterRev.Get()
+			return a.checkingUpstream
+		}).OnClick(func() {
 			a.checkingUpstream = true
+			bump(a.updaterRev)
 			go func() {
 				client := &http.Client{Timeout: 12 * time.Second}
 				var status [len(upstreamSources)]string
@@ -59,9 +63,10 @@ func (a *app) upstreamUpdateRows(c *ui.Context, row settingsRow, p palette) {
 				a.post(func() {
 					a.upstreamStatus = status
 					a.checkingUpstream = false
+					bump(a.updaterRev)
 				})
 			}()
-		}
+		})
 	})
 	for i, source := range upstreamSources {
 		if status := a.upstreamStatus[i]; status != "" {
@@ -81,12 +86,16 @@ func (a *app) upstreamUpdateRows(c *ui.Context, row settingsRow, p palette) {
 			row(T("Installed NetEase Plugin"), T("Installed locally · No automatic updates"), func() {})
 			break
 		}
+		lib := lib
 		row(T("Installed NetEase Plugin"), Tf("Update source: %s · %s", origin.Repo, origin.Version), func() {
-			a.pluginUpdateError(c, lib, p)
-			a.pluginUpdateButton(c, lib)
-			if ui.Button(c.Key("check-custom-netease"), T("Check for Plugin Updates")).Disabled(a.installer.checked[lib.id] == checking).Clicked() {
+			a.pluginUpdateError(lib, p)
+			a.pluginUpdateButton(lib)
+			ui.Button(T("Check for Plugin Updates")).Key("check-custom-netease").Disabled(func() bool {
+				a.installer.rev.Get()
+				return a.installer.checked[lib.id] == checking
+			}).OnClick(func() {
 				a.checkPluginUpdate(lib)
-			}
+			})
 		})
 	}
 }

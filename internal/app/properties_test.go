@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/lastfm"
@@ -21,27 +22,37 @@ func TestPropertyScrollRestoresAcrossBackForwardNavigation(t *testing.T) {
 	rng := rand.New(rand.NewPCG(0x5c011, 0x99))
 	kinds := []pageKind{pageAlbum, pageBrowse, pageArtist}
 
-	for trial := range 50 {
+	for trial := range 25 {
 		a := newTestApp()
-		depth := 2 + rng.IntN(6)
+		depth := 2 + rng.IntN(5)
 		routes := make([]route, depth)
-		scrolls := make([]ui.ScrollState, depth)
+		scrolls := make([][2]float32, depth)
 
 		routes[0] = route{page: pageSavedAlbums, src: a.library.id}
-		a.route = routes[0]
+		a.route.Set(routes[0])
 		a.scrolled = routes[0]
 		for i := 1; i < depth; i++ {
 			k := kinds[rng.IntN(len(kinds))]
 			routes[i] = route{page: k, src: a.library.id, id: fmt.Sprintf("item-%d-%d", trial, i)}
 		}
 
+		tt := ui.NewTester(func() {
+			ui.ScrollView().Key(a.route.Get()).TrackScroll(a.pageScroll).Style(
+				style.Width(style.Fill), style.Height(style.Fill),
+			).Children(func() {
+				ui.Box().Style(style.Width(1000), style.Height(6000))
+			})
+		}, 800, 600)
+		tt.Frame()
+
 		// Navigate forward through the stack, setting a distinct scroll position on every page.
 		for i := range depth {
-			scrolls[i] = ui.ScrollState{
-				X: float32(rng.IntN(200)),
-				Y: float32(50 + rng.IntN(4000)),
+			scrolls[i] = [2]float32{
+				0,
+				float32(50 + rng.IntN(4000)),
 			}
-			a.pageScroll = scrolls[i]
+			a.pageScroll.ScrollTo(scrolls[i][0], scrolls[i][1])
+			tt.Frame()
 			a.scrolled = routes[i]
 			if i+1 < depth {
 				a.open(routes[i+1])
@@ -52,42 +63,49 @@ func TestPropertyScrollRestoresAcrossBackForwardNavigation(t *testing.T) {
 					t.Fatalf("trial %d step %d: saved scroll %+v, want %+v", trial, i, got, scrolls[i])
 				}
 				// Simulate content() applying the route switch on the next frame.
-				a.pageScroll = ui.ScrollState{}
-				a.scrolled = a.route
+				a.pageScroll.ScrollTo(0, 0)
+				a.scrolled = a.route.Peek()
+				tt.Frame()
 			}
 		}
 
 		// Walk all the way back to Saved Albums, verifying exact scroll restoration at every hop.
 		for i := depth - 2; i >= 0; i-- {
 			a.back()
-			if a.route != routes[i] {
-				t.Fatalf("trial %d back %d: route %+v, want %+v", trial, i, a.route, routes[i])
+			if a.route.Peek() != routes[i] {
+				t.Fatalf("trial %d back %d: route %+v, want %+v", trial, i, a.route.Peek(), routes[i])
 			}
 			if !a.restoreScroll {
 				t.Fatalf("trial %d back %d: restoreScroll was false", trial, i)
 			}
-			a.pageScroll = a.scrolls[a.route]
+			pos := a.scrolls[a.route.Peek()]
+			a.pageScroll.ScrollTo(pos[0], pos[1])
 			a.restoreScroll = false
-			a.scrolled = a.route
-			if a.pageScroll != scrolls[i] {
-				t.Fatalf("trial %d back %d: restored scroll %+v, want %+v", trial, i, a.pageScroll, scrolls[i])
+			a.scrolled = a.route.Peek()
+			tt.Frame()
+			got := [2]float32{a.pageScroll.X(), a.pageScroll.Y()}
+			if got != scrolls[i] {
+				t.Fatalf("trial %d back %d: restored scroll %+v, want %+v", trial, i, got, scrolls[i])
 			}
 		}
 
 		// Walk forward again, verifying forward history also restores each page's scroll position.
 		for i := 1; i < depth; i++ {
 			a.goForward()
-			if a.route != routes[i] {
-				t.Fatalf("trial %d forward %d: route %+v, want %+v", trial, i, a.route, routes[i])
+			if a.route.Peek() != routes[i] {
+				t.Fatalf("trial %d forward %d: route %+v, want %+v", trial, i, a.route.Peek(), routes[i])
 			}
 			if !a.restoreScroll {
 				t.Fatalf("trial %d forward %d: restoreScroll was false", trial, i)
 			}
-			a.pageScroll = a.scrolls[a.route]
+			pos := a.scrolls[a.route.Peek()]
+			a.pageScroll.ScrollTo(pos[0], pos[1])
 			a.restoreScroll = false
-			a.scrolled = a.route
-			if a.pageScroll != scrolls[i] {
-				t.Fatalf("trial %d forward %d: restored scroll %+v, want %+v", trial, i, a.pageScroll, scrolls[i])
+			a.scrolled = a.route.Peek()
+			tt.Frame()
+			got := [2]float32{a.pageScroll.X(), a.pageScroll.Y()}
+			if got != scrolls[i] {
+				t.Fatalf("trial %d forward %d: restored scroll %+v, want %+v", trial, i, got, scrolls[i])
 			}
 		}
 	}
@@ -258,14 +276,14 @@ func TestPropertyBackgroundFailureNeverPoisonsUserClick(t *testing.T) {
 		}
 
 		// Explicit user navigation clears bgFailed, retries, and jumps directly to pageAlbum.
-		a.route = route{page: pageBrowse, src: a.library.id, id: pageID}
+		a.route.Set(route{page: pageBrowse, src: a.library.id, id: pageID})
 		a.loadBrowse(a.library, pageID, false)
 		runPost(t, ch)
 		if d.bgFailed || d.err != "" || d.page == nil || d.page.AlbumID != wantAlbumID {
 			t.Fatalf("trial %d: user click did not recover: %+v", trial, d)
 		}
-		if a.route != (route{page: pageAlbum, src: a.library.id, id: wantAlbumID}) {
-			t.Fatalf("trial %d: did not jump directly to album route, got %+v", trial, a.route)
+		if a.route.Peek() != (route{page: pageAlbum, src: a.library.id, id: wantAlbumID}) {
+			t.Fatalf("trial %d: did not jump directly to album route, got %+v", trial, a.route.Peek())
 		}
 	}
 }

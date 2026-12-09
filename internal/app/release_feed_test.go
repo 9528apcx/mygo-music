@@ -33,11 +33,11 @@ func TestReleaseFeedRefreshesWhileOpen(t *testing.T) {
 	title = "Newly Scanned Release"
 	tt.Advance(5*time.Minute + time.Second)
 	wait(t, asked, "a refresh of the open page")
-	tt.Scroll(700, 500, 0, 1100)
+	tt.Scroll(ui.Point{X: 700, Y: 500}, 0, 1100)
 	tt.Frame()
 	runPost(t, ch)
 	tt.Frame()
-	if got := a.library.browses[a.route.id].page.Releases.Items[0].Album.Name; got != "First Release" {
+	if got := a.library.browses[a.route.Peek().id].page.Releases.Items[0].Album.Name; got != "First Release" {
 		t.Fatal("the page changed while the listener was reading older releases")
 	}
 	if err := tt.Click("Back to Top"); err != nil {
@@ -78,14 +78,14 @@ func TestReleaseFeedScrollsAndReturnsToTop(t *testing.T) {
 	if len(asked) > 0 {
 		t.Fatal("loaded older releases at the top")
 	}
-	tt.Scroll(700, 500, 0, 1100)
+	tt.Scroll(ui.Point{X: 700, Y: 500}, 0, 1100)
 	tt.Frame()
 	if got := wait(t, asked, "older releases"); got != "older" {
 		t.Fatalf("requested %q instead of loading older releases", got)
 	}
 	runPost(t, ch)
 	tt.Frame()
-	if a.route.id != "new-music" || len(a.library.browses[a.route.id].page.Releases.Items) != len(list) {
+	if a.route.Peek().id != "new-music" || len(a.library.browses[a.route.Peek().id].page.Releases.Items) != len(list) {
 		t.Fatal("older releases did not append to the open page without duplicates")
 	}
 	if err := tt.Click("Back to Top"); err != nil {
@@ -115,8 +115,8 @@ func TestReleaseFeedArtistCreditOpensArtist(t *testing.T) {
 	if err := tt.Click("Second Artist"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route.page != pageArtist || a.route.id != "7" {
-		t.Fatalf("clicked artist credit opened %+v", a.route)
+	if a.route.Peek().page != pageArtist || a.route.Peek().id != "7" {
+		t.Fatalf("clicked artist credit opened %+v", a.route.Peek())
 	}
 }
 
@@ -162,7 +162,7 @@ func TestReleaseFeedAlbumRowContextMenu(t *testing.T) {
 	if err := tt.ChooseMenuItem("Go to Album: THE SESSIONIST"); err != nil {
 		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 	}
-	if a.route.page != pageAlbum || a.route.id != "99" {
-		t.Fatalf("menu opened %+v", a.route)
+	if a.route.Peek().page != pageAlbum || a.route.Peek().id != "99" {
+		t.Fatalf("menu opened %+v", a.route.Peek())
 	}
 }

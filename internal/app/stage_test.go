@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/lyrics"
@@ -16,9 +17,10 @@ import (
 // choosing Flow goes back to the classic.
 func TestStageStyleMenu(t *testing.T) {
 	a, tt, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	a.pl.Seek(2 * time.Second)
-	tt.Move(600, 400)       // the pointer in the window shows the bar the menu is in
+	tt.MoveTo(ui.Point{X: 600, Y: 400}) // the pointer in the window shows the bar the menu is in
 	tt.Advance(time.Second) // Now Playing slides into place
 	for _, c := range []struct{ item, want string }{{"Steps", "partita"}, {"Tilt", "tilt"}, {"Flow", ""}} {
 		if err := tt.Click("Stage Style"); err != nil {
@@ -38,9 +40,11 @@ func TestStageStyleMenu(t *testing.T) {
 // the style.
 func TestStageSparksMenu(t *testing.T) {
 	a, tt, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	a.settings.StageStyle = "tilt"
-	tt.Move(600, 400)       // the pointer in the window shows the bar the menu is in
+	bump(a.settingsRev)
+	tt.MoveTo(ui.Point{X: 600, Y: 400}) // the pointer in the window shows the bar the menu is in
 	tt.Advance(time.Second) // Now Playing slides into place
 	for _, want := range []bool{true, false} {
 		if err := tt.Click("Stage Style"); err != nil {
@@ -63,6 +67,7 @@ func TestTimedLyricsReachTheStage(t *testing.T) {
 	ch := posts(a)
 	a.pl = player.New(a.post)
 	a.pl.Source = a.sourceByID
+	a.pl.OnState = a.syncPlayer
 	fake(a).lyrics = func(string) (*music.Lyrics, error) {
 		return &music.Lyrics{Lines: []music.LyricLine{
 			{Start: 1000, End: 3000, Translation: "你好世界", Words: []music.LyricWord{{Start: 1000, End: 2000, Text: "hello "}, {Start: 2000, End: 3000, Text: "world"}}},
@@ -78,7 +83,8 @@ func TestTimedLyricsReachTheStage(t *testing.T) {
 	}
 
 	a.pl.Hold(2500 * time.Millisecond)
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tt)
@@ -91,14 +97,14 @@ func TestTimedLyricsReachTheStage(t *testing.T) {
 
 // A later character in Tilt stays invisible until its own singing time, even after seeking back.
 func TestTiltRevealsAtCharacterTiming(t *testing.T) {
-	pos := 3200 * time.Millisecond
+	pos := ui.NewSignal(3200 * time.Millisecond)
 	line := []lyrics.Word{
 		{Text: "I ", Start: time.Second, End: 1500 * time.Millisecond},
 		{Text: "字", Start: 3 * time.Second, End: 4 * time.Second},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Background(ui.RGB(0, 0, 0)).Children(func() {
-			tiltPartView(c, line, tiltPart{}, pos, 80, white, false, true)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.RGB(0, 0, 0))).Children(func() {
+			tiltPartView("part", line, tiltPart{}, pos.Get, 80, func() style.Color { return white }, false, true)
 		})
 	}, 320, 160)
 	tt.Frame()
@@ -121,7 +127,7 @@ func TestTiltRevealsAtCharacterTiming(t *testing.T) {
 	if !isDrawn() {
 		t.Fatal("character did not appear after its time")
 	}
-	pos = 2900 * time.Millisecond
+	pos.Set(2900 * time.Millisecond)
 	tt.Frame()
 	if isDrawn() {
 		t.Fatal("character was visible before its time")

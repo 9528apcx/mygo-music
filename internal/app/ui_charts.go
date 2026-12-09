@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -24,7 +25,7 @@ func chartMatchedCover(p *music.Browse) string {
 	return ""
 }
 
-func (a *app) browseLinkCard(c *ui.Context, link music.Link) bool {
+func (a *app) browseLinkCard(link music.Link, open func()) ui.Element {
 	if strings.HasPrefix(link.Page, "chart-entry?") {
 		lib := a.library
 		d := lib.browses[link.Page]
@@ -42,211 +43,216 @@ func (a *app) browseLinkCard(c *ui.Context, link music.Link) bool {
 		}()); matched != "" && (link.ImageURL == "" || lowRes) {
 			link.ImageURL = matched
 		} else if (link.ImageURL == "" || lowRes) && d == nil {
-			if lib.chartLookups == 0 && !c.Now().Before(lib.chartLookupNext) {
+			if lib.chartLookups == 0 && !ui.Current().Now().Before(lib.chartLookupNext) {
 				a.prefetchChartEntry(lib, link.Page)
 			}
 		}
 	}
-	var cover func(*ui.Context)
+	var cover func()
 	fallback := iconAlbum
 	if link.ChartCover != "" {
 		fallback = nil
-		cover = func(c *ui.Context) { chartCover(c, link.ChartCover, link.Page, link.Title, link.Subtitle) }
+		cc, pg, title, sub := link.ChartCover, link.Page, link.Title, link.Subtitle
+		cover = func() { chartCover(cc, pg, title, sub) }
 	} else if link.Rank > 0 {
 		rank := link.Rank
-		cover = func(c *ui.Context) { rankBadge(c, rank) }
+		cover = func() { rankBadge(rank) }
 	}
-	return a.coverCardArt(c, link.Title, link.ImageURL, fallback, link.Subtitle, nil, cover, link.ChartCover != "")
+	return a.coverCardArt(link.Title, link.ImageURL, fallback, link.Subtitle, nil, open, cover, link.ChartCover != "")
 }
 
-func rankBadge(c *ui.Context, rank int) {
+func rankBadge(rank int) {
 	fg := white
-	rim := ui.RGBA(255, 255, 255, 0.16)
-	bg := ui.RGBA(14, 15, 19, 0.80)
+	rim := style.RGBA(255, 255, 255, 0.16)
+	bg := style.RGBA(14, 15, 19, 0.80)
 	switch rank {
 	case 1:
-		fg = ui.Hex("#ffd166")
-		rim = ui.RGBA(255, 209, 102, 0.45)
-		bg = ui.RGBA(24, 19, 10, 0.86)
+		fg = style.Hex("#ffd166")
+		rim = style.RGBA(255, 209, 102, 0.45)
+		bg = style.RGBA(24, 19, 10, 0.86)
 	case 2:
-		fg = ui.Hex("#e5e7eb")
-		rim = ui.RGBA(229, 231, 235, 0.38)
+		fg = style.Hex("#e5e7eb")
+		rim = style.RGBA(229, 231, 235, 0.38)
 	case 3:
-		fg = ui.Hex("#f4a261")
-		rim = ui.RGBA(244, 162, 97, 0.40)
+		fg = style.Hex("#f4a261")
+		rim = style.RGBA(244, 162, 97, 0.40)
 	}
-	ui.Box(c).Absolute().Top(9).Left(9).MinWidth(28).Height(26).PaddingX(7).Radius(8).
-		Background(bg).Border(1, rim).Center().PassThrough().Children(func() {
-		ui.Text(c, strconv.Itoa(rank)).TextColor(fg).FontWeight(700).FontSize(12.5).FontFeatures("tnum")
+	ui.Box().Style(
+		style.Position(style.Absolute), style.Top(9), style.Left(9),
+		style.MinWidth(28), style.Height(26), style.Padding(0, 7, 0, 7), style.Radius(8),
+		style.Background(bg), style.BorderWidth(1), style.BorderColor(rim),
+		style.Align(style.Center), style.Justify(style.Center),
+	).PassThrough(true).Children(func() {
+		ui.Text(strconv.Itoa(rank)).Style(style.TextColor(fg), style.FontWeight(700), style.FontSize(12.5), style.FontFeatures("tnum"))
 	})
 }
 
 type chartTheme struct {
-	from, to, glow, accent ui.Color
-	ink                    ui.Color // primary text color on the card
-	pillBG, pillRim        ui.Color
-	scrim                  ui.Color // bottom legibility scrim color
+	from, to, glow, accent style.Color
+	ink                    style.Color // primary text color on the card
+	pillBG, pillRim        style.Color
+	scrim                  style.Color // bottom legibility scrim color
 	badge, monogram        string
 	motif                  string
 }
 
 func themeForChart(source, page, name, subtitle string) chartTheme {
-	darkPill := ui.RGBA(255, 255, 255, 0.16)
-	darkRim := ui.RGBA(255, 255, 255, 0.28)
-	darkScrim := ui.RGBA(0, 0, 0, 0.42)
+	darkPill := style.RGBA(255, 255, 255, 0.16)
+	darkRim := style.RGBA(255, 255, 255, 0.28)
+	darkScrim := style.RGBA(0, 0, 0, 0.42)
 	variant := strings.TrimPrefix(page, "chart?source=")
 
 	switch source {
 	case "pitchfork":
 		return chartTheme{
-			from: ui.Hex("#e11d38"), to: ui.Hex("#6b0a1c"),
-			glow: ui.Hex("#ff6b7a"), accent: ui.Hex("#ffffff"),
-			ink: white, pillBG: ui.RGBA(12, 10, 12, 0.36), pillRim: ui.RGBA(255, 255, 255, 0.32),
-			scrim: ui.RGBA(20, 4, 8, 0.52),
+			from: style.Hex("#e11d38"), to: style.Hex("#6b0a1c"),
+			glow: style.Hex("#ff6b7a"), accent: style.Hex("#ffffff"),
+			ink: white, pillBG: style.RGBA(12, 10, 12, 0.36), pillRim: style.RGBA(255, 255, 255, 0.32),
+			scrim: style.RGBA(20, 4, 8, 0.52),
 			badge: "PITCHFORK", monogram: "P4K", motif: "pitchfork",
 		}
 	case "stereogum":
 		return chartTheme{
-			from: ui.Hex("#c026d3"), to: ui.Hex("#3b0764"),
-			glow: ui.Hex("#f472b6"), accent: ui.Hex("#fbcfe8"),
+			from: style.Hex("#c026d3"), to: style.Hex("#3b0764"),
+			glow: style.Hex("#f472b6"), accent: style.Hex("#fbcfe8"),
 			ink: white, pillBG: darkPill, pillRim: darkRim, scrim: darkScrim,
 			badge: "STEREOGUM", monogram: "SG", motif: "vinyl",
 		}
 	case "quietus":
 		// Bold post-punk print zine: warm off-white paper with stark ink & vermilion red!
 		return chartTheme{
-			from: ui.Hex("#f5f0e4"), to: ui.Hex("#e3dac8"),
-			glow: ui.Hex("#e11d48"), accent: ui.Hex("#dc2626"),
-			ink: ui.Hex("#141418"), pillBG: ui.RGBA(20, 20, 24, 0.10), pillRim: ui.RGBA(20, 20, 24, 0.22),
-			scrim: ui.RGBA(245, 240, 228, 0),
+			from: style.Hex("#f5f0e4"), to: style.Hex("#e3dac8"),
+			glow: style.Hex("#e11d48"), accent: style.Hex("#dc2626"),
+			ink: style.Hex("#141418"), pillBG: style.RGBA(20, 20, 24, 0.10), pillRim: style.RGBA(20, 20, 24, 0.22),
+			scrim: style.RGBA(245, 240, 228, 0),
 			badge: "THE QUIETUS", monogram: "tQ", motif: "zine",
 		}
 	case "bandcamp":
 		return chartTheme{
-			from: ui.Hex("#0891b2"), to: ui.Hex("#083344"),
-			glow: ui.Hex("#38bdf8"), accent: ui.Hex("#a5f3fc"),
+			from: style.Hex("#0891b2"), to: style.Hex("#083344"),
+			glow: style.Hex("#38bdf8"), accent: style.Hex("#a5f3fc"),
 			ink: white, pillBG: darkPill, pillRim: darkRim, scrim: darkScrim,
 			badge: "BANDCAMP", monogram: "BC", motif: "bandcamp",
 		}
 	case "bea":
 		th := chartTheme{
-			from: ui.Hex("#4338ca"), to: ui.Hex("#1e1b4b"),
-			glow: ui.Hex("#fbbf24"), accent: ui.Hex("#fde047"),
+			from: style.Hex("#4338ca"), to: style.Hex("#1e1b4b"),
+			glow: style.Hex("#fbbf24"), accent: style.Hex("#fde047"),
 			ink: white, pillBG: darkPill, pillRim: darkRim, scrim: darkScrim,
 			badge: "BEST EVER", monogram: "№1", motif: "monolith",
 		}
 		switch variant {
 		case "bea-year":
-			th.from, th.to = ui.Hex("#2563eb"), ui.Hex("#172554")
-			th.glow, th.accent = ui.Hex("#facc15"), ui.Hex("#fde047")
+			th.from, th.to = style.Hex("#2563eb"), style.Hex("#172554")
+			th.glow, th.accent = style.Hex("#facc15"), style.Hex("#fde047")
 			th.monogram = "NOW"
 		case "bea-prev-year":
-			th.from, th.to = ui.Hex("#1d4ed8"), ui.Hex("#0f172a")
-			th.glow, th.accent = ui.Hex("#fb923c"), ui.Hex("#fdba74")
+			th.from, th.to = style.Hex("#1d4ed8"), style.Hex("#0f172a")
+			th.glow, th.accent = style.Hex("#fb923c"), style.Hex("#fdba74")
 			th.monogram = chartYearToken(name, "YR")
 		case "bea-tracks-year", "bea-tracks-all":
-			th.from, th.to = ui.Hex("#6d28d9"), ui.Hex("#1e1b4b")
-			th.glow, th.accent = ui.Hex("#f472b6"), ui.Hex("#f9a8d4")
+			th.from, th.to = style.Hex("#6d28d9"), style.Hex("#1e1b4b")
+			th.glow, th.accent = style.Hex("#f472b6"), style.Hex("#f9a8d4")
 			th.monogram = "TRK"
 		case "bea-2020s":
-			th.from, th.to = ui.Hex("#4f46e5"), ui.Hex("#1e1b4b")
-			th.glow, th.accent = ui.Hex("#38bdf8"), ui.Hex("#7dd3fc")
+			th.from, th.to = style.Hex("#4f46e5"), style.Hex("#1e1b4b")
+			th.glow, th.accent = style.Hex("#38bdf8"), style.Hex("#7dd3fc")
 			th.monogram = "20s"
 		case "bea-2010s":
-			th.from, th.to = ui.Hex("#0e7490"), ui.Hex("#1e1b4b")
-			th.glow, th.accent = ui.Hex("#2dd4bf"), ui.Hex("#99f6e4")
+			th.from, th.to = style.Hex("#0e7490"), style.Hex("#1e1b4b")
+			th.glow, th.accent = style.Hex("#2dd4bf"), style.Hex("#99f6e4")
 			th.monogram = "10s"
 		case "bea-2000s":
-			th.from, th.to = ui.Hex("#0369a1"), ui.Hex("#0f172a")
-			th.glow, th.accent = ui.Hex("#60a5fa"), ui.Hex("#bae6fd")
+			th.from, th.to = style.Hex("#0369a1"), style.Hex("#0f172a")
+			th.glow, th.accent = style.Hex("#60a5fa"), style.Hex("#bae6fd")
 			th.monogram = "00s"
 		case "bea-1990s":
-			th.from, th.to = ui.Hex("#7e22ce"), ui.Hex("#1e1b4b")
-			th.glow, th.accent = ui.Hex("#fb7185"), ui.Hex("#fda4af")
+			th.from, th.to = style.Hex("#7e22ce"), style.Hex("#1e1b4b")
+			th.glow, th.accent = style.Hex("#fb7185"), style.Hex("#fda4af")
 			th.monogram = "90s"
 		case "bea-1980s":
-			th.from, th.to = ui.Hex("#9333ea"), ui.Hex("#311042")
-			th.glow, th.accent = ui.Hex("#f472b6"), ui.Hex("#f0abfc")
+			th.from, th.to = style.Hex("#9333ea"), style.Hex("#311042")
+			th.glow, th.accent = style.Hex("#f472b6"), style.Hex("#f0abfc")
 			th.monogram = "80s"
 		case "bea-1970s":
-			th.from, th.to = ui.Hex("#b45309"), ui.Hex("#291d3a")
-			th.glow, th.accent = ui.Hex("#fbbf24"), ui.Hex("#fde68a")
+			th.from, th.to = style.Hex("#b45309"), style.Hex("#291d3a")
+			th.glow, th.accent = style.Hex("#fbbf24"), style.Hex("#fde68a")
 			th.monogram = "70s"
 		case "bea-1960s":
-			th.from, th.to = ui.Hex("#047857"), ui.Hex("#0f2937")
-			th.glow, th.accent = ui.Hex("#34d399"), ui.Hex("#a7f3d0")
+			th.from, th.to = style.Hex("#047857"), style.Hex("#0f2937")
+			th.glow, th.accent = style.Hex("#34d399"), style.Hex("#a7f3d0")
 			th.monogram = "60s"
 		case "bea-jp":
-			th.from, th.to = ui.Hex("#be123c"), ui.Hex("#1e1b4b")
-			th.glow, th.accent = ui.Hex("#fda4af"), ui.Hex("#fecdd3")
+			th.from, th.to = style.Hex("#be123c"), style.Hex("#1e1b4b")
+			th.glow, th.accent = style.Hex("#fda4af"), style.Hex("#fecdd3")
 			th.monogram = "JP"
 		case "bea-uk":
-			th.from, th.to = ui.Hex("#1d4ed8"), ui.Hex("#1e1b4b")
-			th.glow, th.accent = ui.Hex("#ef4444"), ui.Hex("#fca5a5")
+			th.from, th.to = style.Hex("#1d4ed8"), style.Hex("#1e1b4b")
+			th.glow, th.accent = style.Hex("#ef4444"), style.Hex("#fca5a5")
 			th.monogram = "UK"
 		case "bea-us":
-			th.from, th.to = ui.Hex("#1e3a8a"), ui.Hex("#0f172a")
-			th.glow, th.accent = ui.Hex("#f59e0b"), ui.Hex("#fde047")
+			th.from, th.to = style.Hex("#1e3a8a"), style.Hex("#0f172a")
+			th.glow, th.accent = style.Hex("#f59e0b"), style.Hex("#fde047")
 			th.monogram = "US"
 		}
 		return th
 	case "lastfm":
 		th := chartTheme{
-			from: ui.Hex("#dc2626"), to: ui.Hex("#7f1d1d"),
-			glow: ui.Hex("#fb7185"), accent: ui.Hex("#fecdd3"),
-			ink: white, pillBG: ui.RGBA(0, 0, 0, 0.24), pillRim: ui.RGBA(255, 255, 255, 0.28),
-			scrim: ui.RGBA(30, 4, 8, 0.44),
+			from: style.Hex("#dc2626"), to: style.Hex("#7f1d1d"),
+			glow: style.Hex("#fb7185"), accent: style.Hex("#fecdd3"),
+			ink: white, pillBG: style.RGBA(0, 0, 0, 0.24), pillRim: style.RGBA(255, 255, 255, 0.28),
+			scrim: style.RGBA(30, 4, 8, 0.44),
 			badge: "LAST.FM", monogram: "", motif: "lastfm",
 		}
 		switch variant {
 		case "lastfm-ambient":
-			th.from, th.to = ui.Hex("#be123c"), ui.Hex("#4c0519")
-			th.glow, th.accent = ui.Hex("#c084fc"), ui.Hex("#e9d5ff")
+			th.from, th.to = style.Hex("#be123c"), style.Hex("#4c0519")
+			th.glow, th.accent = style.Hex("#c084fc"), style.Hex("#e9d5ff")
 		case "lastfm-jazz":
-			th.from, th.to = ui.Hex("#b91c1c"), ui.Hex("#451a03")
-			th.glow, th.accent = ui.Hex("#fbbf24"), ui.Hex("#fde68a")
+			th.from, th.to = style.Hex("#b91c1c"), style.Hex("#451a03")
+			th.glow, th.accent = style.Hex("#fbbf24"), style.Hex("#fde68a")
 		case "lastfm-experimental":
-			th.from, th.to = ui.Hex("#e11d48"), ui.Hex("#3b0764")
-			th.glow, th.accent = ui.Hex("#f472b6"), ui.Hex("#fbcfe8")
+			th.from, th.to = style.Hex("#e11d48"), style.Hex("#3b0764")
+			th.glow, th.accent = style.Hex("#f472b6"), style.Hex("#fbcfe8")
 		case "lastfm-post-punk":
-			th.from, th.to = ui.Hex("#991b1b"), ui.Hex("#18181b")
-			th.glow, th.accent = ui.Hex("#f87171"), ui.Hex("#fca5a5")
+			th.from, th.to = style.Hex("#991b1b"), style.Hex("#18181b")
+			th.glow, th.accent = style.Hex("#f87171"), style.Hex("#fca5a5")
 		case "lastfm-hip-hop":
-			th.from, th.to = ui.Hex("#c2410c"), ui.Hex("#7f1d1d")
-			th.glow, th.accent = ui.Hex("#facc15"), ui.Hex("#fef08a")
+			th.from, th.to = style.Hex("#c2410c"), style.Hex("#7f1d1d")
+			th.glow, th.accent = style.Hex("#facc15"), style.Hex("#fef08a")
 		case "lastfm-electronic":
-			th.from, th.to = ui.Hex("#db2777"), ui.Hex("#701a75")
-			th.glow, th.accent = ui.Hex("#38bdf8"), ui.Hex("#bae6fd")
+			th.from, th.to = style.Hex("#db2777"), style.Hex("#701a75")
+			th.glow, th.accent = style.Hex("#38bdf8"), style.Hex("#bae6fd")
 		}
 		return th
 	case "rym":
 		return chartTheme{
-			from: ui.Hex("#1d4ed8"), to: ui.Hex("#0f172a"),
-			glow: ui.Hex("#38bdf8"), accent: ui.Hex("#93c5fd"),
+			from: style.Hex("#1d4ed8"), to: style.Hex("#0f172a"),
+			glow: style.Hex("#38bdf8"), accent: style.Hex("#93c5fd"),
 			ink: white, pillBG: darkPill, pillRim: darkRim, scrim: darkScrim,
 			badge: "RYM", monogram: "RYM", motif: "histogram",
 		}
 	case "aoty":
 		return chartTheme{
-			from: ui.Hex("#d97706"), to: ui.Hex("#78350f"),
-			glow: ui.Hex("#fde047"), accent: ui.Hex("#fef08a"),
-			ink: white, pillBG: ui.RGBA(0, 0, 0, 0.22), pillRim: ui.RGBA(255, 255, 255, 0.28),
-			scrim: ui.RGBA(32, 14, 2, 0.46),
+			from: style.Hex("#d97706"), to: style.Hex("#78350f"),
+			glow: style.Hex("#fde047"), accent: style.Hex("#fef08a"),
+			ink: white, pillBG: style.RGBA(0, 0, 0, 0.22), pillRim: style.RGBA(255, 255, 255, 0.28),
+			scrim: style.RGBA(32, 14, 2, 0.46),
 			badge: "AOTY", monogram: "", motif: "gauge",
 		}
 	case "ra":
 		// Berlin club poster: stark obsidian + searing acid lime!
 		return chartTheme{
-			from: ui.Hex("#121316"), to: ui.Hex("#09090b"),
-			glow: ui.Hex("#bef264"), accent: ui.Hex("#bef264"),
-			ink: white, pillBG: ui.RGBA(190, 242, 100, 0.16), pillRim: ui.RGBA(190, 242, 100, 0.48),
-			scrim: ui.RGBA(0, 0, 0, 0.48),
+			from: style.Hex("#121316"), to: style.Hex("#09090b"),
+			glow: style.Hex("#bef264"), accent: style.Hex("#bef264"),
+			ink: white, pillBG: style.RGBA(190, 242, 100, 0.16), pillRim: style.RGBA(190, 242, 100, 0.48),
+			scrim: style.RGBA(0, 0, 0, 0.48),
 			badge: "RA", monogram: "RA", motif: "eq",
 		}
 	case "uk":
 		return chartTheme{
-			from: ui.Hex("#1e40af"), to: ui.Hex("#172554"),
-			glow: ui.Hex("#ef4444"), accent: ui.Hex("#f87171"),
+			from: style.Hex("#1e40af"), to: style.Hex("#172554"),
+			glow: style.Hex("#ef4444"), accent: style.Hex("#f87171"),
 			ink: white, pillBG: darkPill, pillRim: darkRim, scrim: darkScrim,
 			badge: "UK CHARTS", monogram: "UK", motif: "ribbons",
 		}
@@ -256,8 +262,8 @@ func themeForChart(source, page, name, subtitle string) chartTheme {
 			badge = "CHART"
 		}
 		return chartTheme{
-			from: ui.Hex("#059669"), to: ui.Hex("#064e3b"),
-			glow: ui.Hex("#6ee7b7"), accent: ui.Hex("#a7f3d0"),
+			from: style.Hex("#059669"), to: style.Hex("#064e3b"),
+			glow: style.Hex("#6ee7b7"), accent: style.Hex("#a7f3d0"),
 			ink: white, pillBG: darkPill, pillRim: darkRim, scrim: darkScrim,
 			badge: badge, monogram: "TOP", motif: "monolith",
 		}
@@ -276,57 +282,62 @@ func chartYearToken(name, fallback string) string {
 	return fallback
 }
 
-func chartCover(c *ui.Context, source, page, name, subtitle string) {
+func chartCover(source, page, name, subtitle string) {
 	th := themeForChart(source, page, name, subtitle)
 	const radius = float32(10)
 
-	ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(radius).PassThrough().
-		Draw(func(p *ui.Painter, r ui.Rect) {
-			// 1. Vivid Oklab diagonal poster gradient.
-			p.FillGradient(r, ui.LinearGradient{
-				From: th.from, To: th.to, Angle: 138, Oklab: true,
-			}, radius)
+	ui.Box().Style(
+		style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+		style.Radius(radius),
+	).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
+		// 1. Vivid Oklab diagonal poster gradient.
+		p.FillGradient(r, ui.LinearGradient{
+			From: th.from, To: th.to, Angle: 138, Oklab: true,
+		}, radius)
 
-			// 2. Dramatic luminous spotlight in upper-right quadrant.
-			glowAlpha := float32(0.46)
-			if th.motif == "zine" {
-				glowAlpha = 0.18
-			}
-			p.FillRadialGradient(r, ui.RadialGradient{
-				Center: ui.Point{X: 0.85, Y: 0.16},
-				Radius: r.W * 0.98,
-				Oklab:  true,
+		// 2. Dramatic luminous spotlight in upper-right quadrant.
+		glowAlpha := float32(0.46)
+		if th.motif == "zine" {
+			glowAlpha = 0.18
+		}
+		p.FillRadialGradient(r, ui.RadialGradient{
+			Center: ui.Point{X: 0.85, Y: 0.16},
+			Radius: r.W * 0.98,
+			Oklab:  true,
+			Stops: []ui.GradientStop{
+				{Color: th.glow.Alpha(glowAlpha), At: 0},
+				{Color: th.glow.Alpha(glowAlpha * 0.28), At: 0.48},
+				{Color: th.glow.Alpha(0), At: 1},
+			},
+		}, radius)
+
+		// 3. Bold editorial graphic centerpiece.
+		drawChartMotif(p, r, th)
+
+		// 4. Bottom legibility scrim (for rich dark/vivid posters).
+		if th.scrim.A > 0 {
+			p.FillGradient(r, ui.LinearGradient{
+				Angle: 180,
 				Stops: []ui.GradientStop{
-					{Color: th.glow.Alpha(glowAlpha), At: 0},
-					{Color: th.glow.Alpha(glowAlpha * 0.28), At: 0.48},
-					{Color: th.glow.Alpha(0), At: 1},
+					{Color: style.RGBA(0, 0, 0, 0), At: 0.36},
+					{Color: th.scrim, At: 1},
 				},
 			}, radius)
+		}
 
-			// 3. Bold editorial graphic centerpiece.
-			drawChartMotif(p, r, th)
-
-			// 4. Bottom legibility scrim (for rich dark/vivid posters).
-			if th.scrim.A > 0 {
-				p.FillGradient(r, ui.LinearGradient{
-					Angle: 180,
-					Stops: []ui.GradientStop{
-						{Color: ui.RGBA(0, 0, 0, 0), At: 0.36},
-						{Color: th.scrim, At: 1},
-					},
-				}, radius)
-			}
-
-			// 5. Crisp inner rim highlight.
-			rim := ui.RGBA(255, 255, 255, 0.22)
-			if th.motif == "zine" {
-				rim = ui.RGBA(20, 20, 24, 0.16)
-			}
-			p.Stroke(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, rim, radius, 1)
-		}).Children(func() {
+		// 5. Crisp inner rim highlight.
+		rim := style.RGBA(255, 255, 255, 0.22)
+		if th.motif == "zine" {
+			rim = style.RGBA(20, 20, 24, 0.16)
+		}
+		p.Border(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, rim, 1, radius)
+	}).Children(func() {
 		// Oversized typographic watermark or iconic Last.fm mark.
 		if th.motif == "lastfm" {
-			ui.Icon(c, iconLastFM).Absolute().Top(14).Right(12).Size(68, 68).TextColor(white.Alpha(0.24))
+			ui.Icon(iconLastFM).Style(
+				style.Position(style.Absolute), style.Top(14), style.Right(12),
+				style.Width(68), style.Height(68), style.TextColor(white.Alpha(0.24)),
+			)
 		} else if th.monogram != "" {
 			wmColor := white.Alpha(0.14)
 			if th.motif == "zine" {
@@ -338,8 +349,11 @@ func chartCover(c *ui.Context, source, page, name, subtitle string) {
 			if len(th.monogram) >= 4 {
 				wmSize = 36
 			}
-			ui.Text(c, th.monogram).Absolute().Top(6).Right(10).
-				FontSize(wmSize).FontWeight(900).LetterSpacing(-2.0).TextColor(wmColor).SingleLine().PassThrough()
+			ui.Text(th.monogram).Style(
+				style.Position(style.Absolute), style.Top(6), style.Right(10),
+				style.FontSize(wmSize), style.FontWeight(900), style.LetterSpacing(-2.0),
+				style.TextColor(wmColor), style.SingleLine(true),
+			).PassThrough(true)
 		}
 
 		// Top-left crisp brand badge pill.
@@ -347,16 +361,27 @@ func chartCover(c *ui.Context, source, page, name, subtitle string) {
 		if th.motif == "eq" {
 			badgeColor = th.accent
 		}
-		ui.Box(c).Absolute().Top(12).Left(12).Padding(3, 8).Radius(999).
-			Background(th.pillBG).Border(0.75, th.pillRim).PassThrough().Children(func() {
-			ui.Text(c, th.badge).FontSize(9.5).FontWeight(800).LetterSpacing(0.9).TextColor(badgeColor).SingleLine()
+		ui.Box().Style(
+			style.Position(style.Absolute), style.Top(12), style.Left(12),
+			style.Padding(3, 8), style.Radius(999),
+			style.Background(th.pillBG), style.BorderWidth(0.75), style.BorderColor(th.pillRim),
+		).PassThrough(true).Children(func() {
+			ui.Text(th.badge).Style(
+				style.FontSize(9.5), style.FontWeight(800), style.LetterSpacing(0.9),
+				style.TextColor(badgeColor), style.SingleLine(true),
+			)
 		})
 
 		// Bottom bold editorial title lockup with thick accent bar.
-		ui.Column(c).Absolute().Left(13).Right(13).Bottom(13).Gap(6).PassThrough().Children(func() {
-			ui.Box(c).Width(26).Height(3.5).Radius(2).Background(th.accent)
-			ui.Text(c, name).FontSize(18.5).FontWeight(800).LetterSpacing(-0.4).
-				TextColor(th.ink).MaxLines(2).LineHeight(1.13)
+		ui.Column().Style(
+			style.Position(style.Absolute), style.Left(13), style.Right(13), style.Bottom(13),
+			style.Gap(6),
+		).PassThrough(true).Children(func() {
+			ui.Box().Style(style.Width(26), style.Height(3.5), style.Radius(2), style.Background(th.accent))
+			ui.Text(name).Style(
+				style.FontSize(18.5), style.FontWeight(800), style.LetterSpacing(-0.4),
+				style.TextColor(th.ink), style.MaxLines(2), style.LineHeight(1.13),
+			)
 		})
 	})
 }
@@ -368,18 +393,18 @@ func drawChartMotif(p *ui.Painter, r ui.Rect, th chartTheme) {
 		band1 := (&ui.Path{}).
 			MoveTo(r.X+r.W*0.58, r.Y+r.H*0.04).LineTo(r.X+r.W*0.76, r.Y+r.H*0.04).
 			LineTo(r.X+r.W*0.50, r.Y+r.H*0.56).LineTo(r.X+r.W*0.32, r.Y+r.H*0.56).Close()
-		p.FillPath(band1, ui.RGBA(12, 8, 12, 0.34))
+		p.FillPath(band1, style.RGBA(12, 8, 12, 0.34))
 		slash := (&ui.Path{}).MoveTo(r.X+r.W*0.80, r.Y+r.H*0.06).LineTo(r.X+r.W*0.56, r.Y+r.H*0.56)
-		p.StrokePath(slash, 3, ui.RGBA(255, 255, 255, 0.42))
+		p.StrokePath(slash, 3, style.RGBA(255, 255, 255, 0.42))
 
 	case "vinyl":
 		// Bold concentric vinyl disc & glowing label ring.
 		cx, cy := r.X+r.W*0.72, r.Y+r.H*0.30
 		outer := r.W * 0.24
-		p.Fill(ui.Rect{X: cx - outer, Y: cy - outer, W: outer * 2, H: outer * 2}, ui.RGBA(15, 5, 25, 0.36), outer)
+		p.Fill(ui.Rect{X: cx - outer, Y: cy - outer, W: outer * 2, H: outer * 2}, style.RGBA(15, 5, 25, 0.36), outer)
 		for _, frac := range []float32{0.24, 0.18, 0.12} {
 			rad := r.W * frac
-			p.Stroke(ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}, th.accent.Alpha(0.36), rad, 1.5)
+			p.Border(ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}, th.accent.Alpha(0.36), 1.5, rad)
 		}
 		hub := r.W * 0.055
 		p.Fill(ui.Rect{X: cx - hub, Y: cy - hub, W: hub * 2, H: hub * 2}, th.glow.Alpha(0.85), hub)
@@ -389,7 +414,7 @@ func drawChartMotif(p *ui.Painter, r ui.Rect, th chartTheme) {
 		p.Fill(ui.Rect{X: r.X + r.W*0.64, Y: r.Y + r.H*0.14, W: r.W * 0.26, H: r.H * 0.26}, th.accent.Alpha(0.90), 4)
 		for i := range 4 {
 			y := r.Y + r.H*(0.16+float32(i)*0.11)
-			p.Fill(ui.Rect{X: r.X + r.W*0.08, Y: y, W: r.W * 0.50, H: 1}, ui.RGBA(20, 20, 24, 0.14), 0)
+			p.Fill(ui.Rect{X: r.X + r.W*0.08, Y: y, W: r.W * 0.50, H: 1}, style.RGBA(20, 20, 24, 0.14), 0)
 		}
 		// Crisp white geometric cutout inside the red block.
 		cx, cy := r.X+r.W*0.77, r.Y+r.H*0.27
@@ -446,7 +471,7 @@ func drawChartMotif(p *ui.Painter, r ui.Rect, th chartTheme) {
 		// Iconic bold AOTY critic-score ring gauge.
 		rad := r.W * 0.21
 		cx, cy := r.X+r.W*0.72, r.Y+r.H*0.31
-		p.Stroke(ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}, ui.RGBA(0, 0, 0, 0.28), rad, 7)
+		p.Border(ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}, style.RGBA(0, 0, 0, 0.28), 7, rad)
 		arc := &ui.Path{}
 		const steps = 32
 		for i := 0; i <= steps; i++ {
@@ -484,11 +509,11 @@ func drawChartMotif(p *ui.Painter, r ui.Rect, th chartTheme) {
 		// Bold British pop-chart crimson & white ascending speed ribbons.
 		ribbons := []struct {
 			w, y float32
-			col  ui.Color
+			col  style.Color
 		}{
-			{0.52, 0.18, ui.Hex("#ef4444").Alpha(0.88)},
+			{0.52, 0.18, style.Hex("#ef4444").Alpha(0.88)},
 			{0.38, 0.28, white.Alpha(0.78)},
-			{0.26, 0.38, ui.Hex("#ef4444").Alpha(0.60)},
+			{0.26, 0.38, style.Hex("#ef4444").Alpha(0.60)},
 		}
 		for _, rb := range ribbons {
 			w := r.W * rb.w
@@ -497,54 +522,65 @@ func drawChartMotif(p *ui.Painter, r ui.Rect, th chartTheme) {
 	}
 }
 
-func (a *app) browseChartActions(c *ui.Context, lib *library, id string, d *browseData) {
+func (a *app) browseChartActions(lib *library, id string, d *browseData) {
 	p := a.pal
 	importer, canImport := lib.src.(music.ChartImporter)
 	canImport = canImport && lib.src.Can("importChart") && d.page.ChartImport != ""
 	if !canImport {
 		return
 	}
+	if d.chartText == nil {
+		d.chartText = ui.NewSignal("")
+	}
 	if !d.chartEditing {
-		if pillButton(c.Key("import"), iconPlus, T("Import Local Chart"), p.hover.Over(p.bg), p.text).
-			AlignSelf(ui.Start).Margin(8, 0, 0, 0).Disabled(d.loading).Clicked() {
+		pillButton(iconPlus, T("Import Local Chart"), p.subtle, p.text).Key("import").
+			Style(style.AlignSelf(style.Start), style.Margin(8, 0, 0, 0)).Disabled(d.loading).OnClick(func() {
 			d.chartEditing = true
-		}
+			bump(lib.pageRev)
+		})
 		return
 	}
-	ui.Column(c.Key("chart-input")).MaxWidth(640).Gap(8).Margin(8, 0, 0, 0).Children(func() {
+	ui.Column().Key("chart-input").Style(style.MaxWidth(640), style.Gap(8), style.Margin(8, 0, 0, 0)).Children(func() {
 		label := T("Paste Chart Entries")
-		ui.Text(c, T("Paste artist and title columns, with rank first if available. You can also enter Artist — Title on each line.")).
-			FontSize(13).TextColor(p.muted)
-		ui.TextArea(c.Key("entries"), &d.chartText).Placeholder(label).Label(label).
-			Lines(4, 8).AutoFocus().Radius(8).Background(p.hover.Over(p.bg)).Disabled(d.chartSaving)
+		ui.Text(T("Paste artist and title columns, with rank first if available. You can also enter Artist — Title on each line.")).
+			Style(style.FontSize(13), style.TextColor(p.muted))
+		ta := ui.TextArea(d.chartText).Placeholder(label).Lines(4, 8)
+		ta.Key("entries").Label(label).AutoFocus().Disabled(d.chartSaving).
+			Style(style.Radius(8), style.Background(p.subtle))
 		if d.chartErr != "" {
-			ui.Text(c, d.chartErr).FontSize(13).TextColor(p.text)
+			ui.Text(d.chartErr).Style(style.FontSize(13), style.TextColor(p.text))
 		}
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row().Style(style.Gap(8)).Children(func() {
 			saveLabel := T("Save Chart")
 			if len(d.page.Sections) > 0 && len(d.page.Sections[0].Links) > 0 {
 				saveLabel = T("Replace Local Chart")
 			}
-			if pillButton(c.Key("save"), nil, saveLabel, p.accent, p.onAccent).
-				Disabled(d.chartSaving || strings.TrimSpace(d.chartText) == "").Clicked() {
-				source, input := d.page.ChartImport, d.chartText
+			pillButton(nil, saveLabel, p.accent, p.onAccent).Key("save").
+				Disabled(func() bool { return d.chartSaving || strings.TrimSpace(d.chartText.Get()) == "" }).OnClick(func() {
+				source, input := d.page.ChartImport, d.chartText.Peek()
 				d.chartSaving, d.chartErr = true, ""
+				bump(lib.pageRev)
 				go func() {
 					err := importer.ImportChart(source, input)
 					a.post(func() {
 						d.chartSaving = false
 						if err != nil {
 							d.chartErr = a.problem(lib, err, T("Couldn't import chart"))
+							bump(lib.pageRev)
 							return
 						}
-						d.chartEditing, d.chartText = false, ""
+						d.chartEditing = false
+						d.chartText.Set("")
+						bump(lib.pageRev)
 						a.loadBrowse(lib, id, true)
 					})
 				}()
-			}
-			if pillButton(c.Key("cancel"), nil, T("Cancel"), ui.Transparent, p.text).Disabled(d.chartSaving).Clicked() {
-				d.chartEditing, d.chartText, d.chartErr = false, "", ""
-			}
+			})
+			pillButton(nil, T("Cancel"), style.Transparent, p.text).Key("cancel").Disabled(d.chartSaving).OnClick(func() {
+				d.chartEditing, d.chartErr = false, ""
+				d.chartText.Set("")
+				bump(lib.pageRev)
+			})
 		})
 	})
 }

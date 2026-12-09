@@ -68,7 +68,7 @@ func TestLastFMAuthAndScrobbleFlow(t *testing.T) {
 	a.lastfm.client = &lastfm.Client{Endpoint: srv.URL, HTTP: srv.Client()}
 	a.lastfm.queue = lastfm.NewQueue("", a.lastfm.client)
 
-	a.settingsPage = "lastfm"
+	a.settingsPage.Set("lastfm")
 	tt := ui.NewTester(a.settingsView, 820, 560)
 	tt.Frame()
 	if err := tt.Click("Sign In"); err != nil {

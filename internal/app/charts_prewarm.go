@@ -4,6 +4,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"mygo-music/internal/music"
 )
 
@@ -67,13 +69,14 @@ func (a *app) runChartPrewarm(lib *library, pages []string, initialDelay, gap ti
 			a.post(func() {
 				d := lib.browses[p]
 				if d == nil {
-					d = &browseData{}
+					d = &browseData{chartText: ui.NewSignal("")}
 					lib.browses[p] = d
 				}
 				if d.page == nil && !d.loading {
 					d.page = res
 					d.at = time.Now()
 					d.err = ""
+					bump(lib.pageRev)
 				}
 			})
 			if prewarmEntryCharts[page] {
@@ -98,13 +101,14 @@ func (a *app) runChartPrewarm(lib *library, pages []string, initialDelay, gap ti
 				a.post(func() {
 					d := lib.browses[p]
 					if d == nil {
-						d = &browseData{}
+						d = &browseData{chartText: ui.NewSignal("")}
 						lib.browses[p] = d
 					}
 					if !d.loading {
 						d.page = res
 						d.at = time.Now()
 						d.err = ""
+						bump(lib.pageRev)
 					}
 				})
 			}
@@ -131,13 +135,14 @@ func (a *app) runChartPrewarm(lib *library, pages []string, initialDelay, gap ti
 			a.post(func() {
 				d := lib.browses[p]
 				if d == nil {
-					d = &browseData{}
+					d = &browseData{chartText: ui.NewSignal("")}
 					lib.browses[p] = d
 				}
 				if d.page == nil && !d.loading {
 					d.page = res
 					d.at = time.Now()
 					d.err = ""
+					bump(lib.pageRev)
 				}
 			})
 		}

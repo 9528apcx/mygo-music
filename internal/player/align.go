@@ -30,6 +30,7 @@ func (p *Player) upgradeLyrics(gen int, t music.Track, base []lyrics.Line) {
 				p.post(func() {
 					if gen == p.gen {
 						p.lyrics = ttmlLines
+						p.stateChanged()
 					}
 				})
 				return
@@ -75,6 +76,7 @@ func (p *Player) maybeAlignLyrics(gen int) {
 		p.post(func() {
 			if gen == p.gen && !lyrics.HasTimedWords(p.lyrics) {
 				p.lyrics = aligned
+				p.stateChanged()
 			}
 		})
 	}()

@@ -25,7 +25,7 @@ func TestReopenedPlaylistLoadsAnew(t *testing.T) {
 			song("3", "新歌", "某人"),
 		}}, nil
 	}
-	a.route = route{page: pageHome, src: "fake"}
+	a.route.Set(route{page: pageHome, src: "fake"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 
@@ -172,7 +172,7 @@ func TestSavedAlbumsRefreshAfterExternalChange(t *testing.T) {
 			}
 			r := route{page: pageSavedAlbums, src: lib.id}
 			if refocus {
-				a.route = r
+				a.route.Set(r)
 				tt := ui.NewTester(a.view, 1200, 800)
 				tt.Frame()
 				tt.SetWindowActive(false)

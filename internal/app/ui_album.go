@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
@@ -33,156 +34,191 @@ func (a *app) loadAlbum(lib *library, id string) {
 	if d == nil {
 		d = &albumData{}
 		lib.albums[id] = d
+		trimCache(lib.albums, 24, id)
 	}
 	if d.album != nil || d.loading {
 		return
 	}
 	d.loading, d.err = true, ""
+	bump(lib.pageRev)
 	go func() {
 		al, err := answered(lib.src.Album(id))
 		a.post(func() {
 			d.loading = false
 			if err != nil {
 				d.err = a.problem(lib, err, T("Couldn't load this album"))
+				bump(lib.pageRev)
 				return
 			}
 			if slices.ContainsFunc(lib.savedAlbums, func(saved music.Album) bool { return saved.ID == id }) {
 				al.Album.Saved = true
 			}
 			d.album = al
+			bump(lib.pageRev)
 		})
 	}()
 }
 
-func (a *app) albumPage(c *ui.Context) {
-	id := a.route.id
+func (a *app) albumPage() {
+	id := a.route.Peek().id
 	lib := a.library
-	d := a.albums[id]
-	if d == nil {
+	if lib.albums[id] == nil {
 		a.loadAlbum(lib, id)
-		d = a.albums[id]
 	}
-	if d.album == nil {
-		if !d.loading {
-			a.centered(c, d.err, func() { a.loadAlbum(lib, id) })
+	ui.Dynamic(func() {
+		lib.pageRev.Get()
+		d := lib.albums[id]
+		if d == nil || d.album == nil {
+			if d != nil && !d.loading {
+				a.centered(d.err, func() { a.loadAlbum(lib, id) })
+				return
+			}
+			s := a.pageShimmer()
+			a.trackSkeleton(s, false, func() { a.playlistHeaderSkeleton(s) })
 			return
 		}
-		s := a.pageShimmer(c)
-		a.trackSkeleton(c, s, false, func(c *ui.Context) { a.playlistHeaderSkeleton(c, s) })
-		return
-	}
-	source, _ := lib.src.(music.AlbumCommentSource)
-	if !d.album.HasComments {
-		source = nil
-	}
-	if source == nil && d.tab == collectionDiscussion {
-		d.tab = collectionSongs
-	}
-	top, _ := a.insets(c)
-	ui.Column(c).Grow(1).MinHeight(0).Padding(top+pageGap, 0, 0, 0).Children(func() {
-		ui.Column(c.Key("album-header")).PaddingX(pagePad - 12).Children(func() {
-			a.albumHeader(c, d)
-			total := d.commentsTotal
-			if total == nil {
-				total = d.album.CommentCount
+		source, _ := lib.src.(music.AlbumCommentSource)
+		if !d.album.HasComments {
+			source = nil
+		}
+		if source == nil && d.tab == collectionDiscussion {
+			d.tab = collectionSongs
+		}
+		d.collectionCommentState.init()
+		top, _ := a.insets()
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.MinHeight(0), style.Padding(top+pageGap, 0, 0, 0)).Children(func() {
+			ui.Column().Key("album-header").Style(style.Padding(0, pagePad-12, 0, pagePad-12)).Children(func() {
+				a.albumHeader(d)
+				total := func() *int {
+					d.collectionCommentState.rev.Get()
+					if d.commentsTotal != nil {
+						return d.commentsTotal
+					}
+					return d.album.CommentCount
+				}
+				a.collectionTabs(lib, &d.tab, len(d.album.Tracks), total, source != nil, T("Album Details"))
+			})
+			if d.tab == collectionSongs {
+				a.trackRows(d.album.Tracks, false, nil)
+				return
 			}
-			a.collectionTabs(c.Key("tabs"), &d.tab, len(d.album.Tracks), total, source != nil, T("Album Details"))
+			if d.tab == collectionDiscussion {
+				actions := collectionCommentActions{load: source.AlbumComments}
+				if writer, ok := source.(music.AlbumCommentWriter); ok && lib.src.Can("postAlbumComment") {
+					actions.post = writer.PostAlbumComment
+				}
+				if liker, ok := source.(music.AlbumCommentLiker); ok && lib.src.Can("likeAlbumComment") {
+					actions.like = liker.LikeAlbumComment
+				}
+				a.collectionComments(lib, id, &d.collectionCommentState, actions)
+				return
+			}
+			a.collectionDescription(d.album.Description, T("No album description"))
 		})
-		if d.tab == collectionSongs {
-			a.trackRows(c, d.album.Tracks, false, nil)
-			return
-		}
-
-		if d.tab == collectionDiscussion {
-			actions := collectionCommentActions{load: source.AlbumComments}
-			if writer, ok := source.(music.AlbumCommentWriter); ok && lib.src.Can("postAlbumComment") {
-				actions.post = writer.PostAlbumComment
-			}
-			if liker, ok := source.(music.AlbumCommentLiker); ok && lib.src.Can("likeAlbumComment") {
-				actions.like = liker.LikeAlbumComment
-			}
-			a.collectionComments(c, lib, id, &d.collectionCommentState, actions)
-			return
-		}
-		a.collectionDescription(c, d.album.Description, T("No album description"))
-
 	})
 }
 
-func (a *app) collectionTabs(c *ui.Context, active *int, songs int, total *int, hasComments bool, details string) {
+func (a *app) collectionTabs(lib *library, active *int, songs int, totalFn func() *int, hasComments bool, details string) {
 	p := a.pal
 	tabs := []struct {
 		label string
-		total *int
+		kind  int
 	}{
-		{T("Songs"), &songs}, {T("Comments"), total}, {details, nil},
+		{T("Songs"), collectionSongs},
+		{T("Comments"), collectionDiscussion},
+		{details, collectionDetails},
 	}
-	ui.Row(c).Role(ui.RoleTabList).Gap(14).Padding(0, 0, 14, 0).Children(func() {
-		for tab, item := range tabs {
+	ui.Row().Key("tabs").Role(ui.RoleTabList).Style(style.Gap(14), style.Padding(0, 0, 14, 0)).Children(func() {
+		for _, item := range tabs {
+			tab := item.kind
 			if tab == collectionDiscussion && !hasComments {
 				continue
 			}
 			selected := *active == tab
-			fg, weight := p.muted, 400
+			hovered := ui.NewSignal(false)
+			fgFn := func() style.Color {
+				if selected || hovered.Get() {
+					return p.text
+				}
+				return p.muted
+			}
+			weight := style.Weight(400)
 			if selected {
-				fg, weight = p.text, 700
+				weight = 700
 			}
-			button := ui.ButtonBase(c.Key(tab)).Role(ui.RoleTab).Label(item.label).AccessSelected(selected).Column().Gap(5).Padding(5, 8, 0, 8).AlignItems(ui.Center)
-			if button.Hovered() {
-				fg = p.text
-			}
+			button := ui.ButtonBase().Key(tab).Role(ui.RoleTab).Label(item.label).AccessSelected(selected).Style(
+				style.Direction(style.Vertical), style.Gap(5), style.Padding(5, 8, 0, 8), style.Align(style.Center),
+			).OnHover(func(in bool) { hovered.Set(in) })
 			button.Children(func() {
-				ui.Row(c).Gap(4).AlignItems(ui.Start).Children(func() {
-					ui.Text(c, item.label).FontSize(15).FontWeight(weight).TextColor(fg)
-					if item.total != nil {
-						ui.Text(c, strconv.Itoa(*item.total)).FontSize(11).TextColor(fg)
+				ui.Row().Style(style.Gap(4), style.Align(style.Start)).Children(func() {
+					ui.Text(item.label).Style(style.FontSize(15), style.FontWeight(weight), style.TextColor(fgFn))
+					switch tab {
+					case collectionSongs:
+						ui.Text(strconv.Itoa(songs)).Style(style.FontSize(11), style.TextColor(fgFn))
+					case collectionDiscussion:
+						ui.Show(func() bool { return totalFn != nil && totalFn() != nil }, func() {
+							ui.Text(func() string {
+								if t := totalFn(); t != nil {
+									return strconv.Itoa(*t)
+								}
+								return ""
+							}).Style(style.FontSize(11), style.TextColor(fgFn))
+						})
 					}
 				})
-				line := ui.Box(c).Size(16, 2).Radius(1)
+				line := ui.Box().Style(style.Width(16), style.Height(2), style.Radius(1))
 				if selected {
-					line.Background(p.accent)
+					line.Style(style.Background(p.accent))
 				}
 			})
-			if button.Clicked() && !selected {
-				*active = tab
-				a.pageScroll.ScrollTo(0, 0, ui.Animation{})
-				a.trackList.ScrollTo(0, ui.Start)
-			}
+			button.OnClick(func() {
+				if !selected {
+					*active = tab
+					a.pageScroll.ScrollTo(0, 0)
+					bump(lib.pageRev)
+					bump(lib.plRev)
+				}
+			})
 		}
 	})
 }
 
-func (a *app) albumHeader(c *ui.Context, d *albumData) {
+func (a *app) albumHeader(d *albumData) {
+	c := ui.Current()
+	sz := c.Size()
 	p := a.pal
+	lib := a.library
 	al := &d.album.Album
 	tracks := d.album.Tracks
-	coverSize := float32(212)
-	if w, _ := c.Size(); w < 940 {
-		coverSize = 192
+	coverSizeFn := func() style.Length {
+		if sz.Get().Width < 940 {
+			return 192
+		}
+		return 212
 	}
-	ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 26, 0).Children(func() {
-		ui.Box(c).Size(coverSize, coverSize).Radius(14).Shadow(0, 18, 40, -10, p.cardShade).Children(func() {
-			a.coverFill(c, al.ImageURL, 600, 14)
+	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 26, 0)).Children(func() {
+		ui.Box().Style(style.Width(coverSizeFn), style.Height(coverSizeFn), style.Radius(14), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
+			a.coverFill(al.ImageURL, 600, 14)
 		})
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
-			ui.Text(c, T("Album")).FontSize(12).FontWeight(600).TextColor(p.accent)
-			ui.Text(c, al.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2).
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
+			ui.Text(T("Album")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
+			ui.Text(al.Name).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2)).
 				Selectable().ContextMenu(func(m *ui.Menu) {
-				if m.Item(T("Copy Album Name")).Chosen() {
+				m.Item(T("Copy Album Name")).OnClick(func() {
 					copyText(al.Name)
-				}
+				})
 				m.Separator()
 				m.EditItems()
 			})
-			ui.RichText(c).FontSize(13).TextColor(p.muted).Children(func() {
+			ui.RichText(func() {
 				for i, ar := range al.Artists {
 					if i > 0 {
-						ui.Text(c, ", ")
+						ui.Text(", ")
 					}
 					if ar.ID != "" && a.can("artist") {
-						a.link(c.Key(i), ar.Name, p.muted, p.text, route{page: pageArtist, id: ar.ID})
+						a.link(ar.Name, p.muted, p.text, route{page: pageArtist, id: ar.ID})
 					} else {
-						ui.Text(c.Key(i), ar.Name).ContextMenu(artistNameMenu(ar.Name))
+						ui.Text(ar.Name).Key(i).ContextMenu(artistNameMenu(ar.Name))
 					}
 				}
 				meta := []string{i18n.Songs(len(tracks))}
@@ -204,25 +240,37 @@ func (a *app) albumHeader(c *ui.Context, d *albumData) {
 				if len(al.Artists) > 0 {
 					sep = " · "
 				}
-				ui.Text(c, sep+strings.Join(meta, " · "))
-			})
-			ui.Row(c).Wrap().Gap(10).AlignItems(ui.Center).Margin(10, 0, 0, 0).Children(func() {
-				a.playButtons(c, tracks)
-				buttonBG := p.hover.Over(p.bg)
+				ui.Text(sep + strings.Join(meta, " · "))
+			}).Style(style.FontSize(13), style.TextColor(p.muted))
+			ui.Row().Style(style.Wrap(true), style.Gap(10), style.Align(style.Center), style.Margin(10, 0, 0, 0)).Children(func() {
+				a.playButtons(tracks)
 				if a.can("saveAlbum") {
-					icon, label := iconPlus, TC("Save", "library")
-					if al.Saved {
-						icon, label = iconCheck, T("Saved")
-					}
-					if pillButton(c.Key("save"), icon, label, buttonBG, p.text).Clicked() {
-						a.toggleAlbumSaved(a.library, d)
-					}
+					pillButtonDyn(
+						func() *ui.SVG {
+							lib.pageRev.Get()
+							if al.Saved {
+								return iconCheck
+							}
+							return iconPlus
+						},
+						func() string {
+							lib.pageRev.Get()
+							if al.Saved {
+								return T("Saved")
+							}
+							return TC("Save", "library")
+						},
+						p.subtle, p.text,
+					).Key("save-album").OnClick(func() {
+						a.toggleAlbumSaved(lib, d)
+					})
 				}
-				if writer := noteWriter(a.library); writer != nil && al.ID != "" && !strings.HasPrefix(al.ID, "show:") {
-					if pillButton(c.Key("share-note"), iconShare, "", buttonBG, p.text).Width(36).PaddingX(0).Justify(ui.Center).
-						Label(T("Share to Music Notes")).Clicked() {
-						a.openMusicNote(a.library, writer, "album", al.ID, al.Name)
-					}
+				if writer := noteWriter(lib); writer != nil && al.ID != "" && !strings.HasPrefix(al.ID, "show:") {
+					pillButton(iconShare, "", p.subtle, p.text).Key("share-note").Style(
+						style.Width(36), style.Padding(0, 0, 0, 0), style.Justify(style.Center),
+					).Label(T("Share to Music Notes")).OnClick(func() {
+						a.openMusicNote(lib, writer, "album", al.ID, al.Name)
+					})
 				}
 			})
 		})
@@ -242,6 +290,7 @@ func (a *app) toggleAlbumSaved(lib *library, d *albumData) {
 	al := &d.album.Album
 	save := !al.Saved
 	al.Saved, d.saving = save, true
+	bump(lib.pageRev)
 	id := al.ID
 	go func() {
 		err := lib.src.SaveAlbum(id, save)
@@ -249,12 +298,14 @@ func (a *app) toggleAlbumSaved(lib *library, d *albumData) {
 			d.saving = false
 			if err != nil {
 				al.Saved = !save
+				bump(lib.pageRev)
 				a.actionFailed(lib, err, T("That didn't work. Try again later."))
 				return
 			}
 			// Their page lists it, or doesn't, once it loads anew.
 			lib.forgetSavedAlbums()
-			if a.route.page == pageSavedAlbums && a.route.src == lib.id {
+			bump(lib.pageRev)
+			if r := a.route.Peek(); r.page == pageSavedAlbums && r.src == lib.id {
 				a.loadSavedAlbums(lib, false)
 			}
 		})
@@ -267,6 +318,7 @@ func (a *app) loadSavedAlbums(lib *library, refresh bool) {
 		return
 	}
 	lib.savedAlbumsPaged.loading, lib.savedAlbumsPaged.err = true, ""
+	bump(lib.pageRev)
 	loaded, generation := len(lib.savedAlbums), lib.savedAlbumsGeneration
 	offset := loaded
 	if refresh {
@@ -297,6 +349,7 @@ func (a *app) loadSavedAlbums(lib *library, refresh bool) {
 				if !refresh {
 					lib.savedAlbumsPaged.err = a.problem(lib, err, T("Couldn't load your albums"))
 				}
+				bump(lib.pageRev)
 				return
 			}
 			if refresh {
@@ -318,28 +371,35 @@ func (a *app) loadSavedAlbums(lib *library, refresh bool) {
 				}
 			}
 			lib.savedAlbumsPaged.loaded, lib.savedAlbumsPaged.more = true, more
+			bump(lib.pageRev)
 		})
 	}()
 }
 
 // savedAlbumsPage lists the albums the listener saved.
-func (a *app) savedAlbumsPage(c *ui.Context) {
+func (a *app) savedAlbumsPage() {
 	lib := a.library
-	a.scrollPage(c, func() {
-		ui.Box(c).PaddingX(12).Children(func() { a.heading(c, a.builtinTitle("savedAlbums"), "") })
-		ui.Box(c).PaddingX(12).Children(func() { a.albumGrid(c, lib.savedAlbums) })
-		a.pageFoot(c, &lib.savedAlbumsPaged, func() { a.loadSavedAlbums(lib, false) })
-		if lib.savedAlbumsPaged.loaded && len(lib.savedAlbums) == 0 {
-			a.empty(c, T("Albums you save will show here"))
-		}
+	a.scrollPage(func() {
+		ui.Box().Style(style.Padding(0, 12, 0, 12)).Children(func() { a.heading(a.builtinTitle("savedAlbums"), "") })
+		ui.Dynamic(func() {
+			lib.pageRev.Get()
+			ui.Box().Style(style.Padding(0, 12, 0, 12)).Children(func() { a.albumGrid(lib.savedAlbums) })
+			if lib.savedAlbumsPaged.loaded && len(lib.savedAlbums) == 0 {
+				a.empty(T("Albums you save will show here"))
+			}
+		})
+		a.pageFoot(func() paged { lib.pageRev.Get(); return lib.savedAlbumsPaged }, func() { a.loadSavedAlbums(lib, false) })
 	})
 }
 
 // albumGrid shows albums as cards, each opening its page.
-func (a *app) albumGrid(c *ui.Context, albums []music.Album) {
-	ui.Grid(c).Columns(a.columns(c, 156)).GapX(20).GapY(28).Children(func() {
+func (a *app) albumGrid(albums []music.Album) {
+	ui.Box().Style(
+		style.Dynamic(func() style.Attr { return style.Columns(style.Repeat(a.columns(156), style.Fr(1))) }),
+		style.GapX(20), style.GapY(28),
+	).Children(func() {
 		for i := range albums {
-			a.albumCard(c.Key(albums[i].ID), &albums[i])
+			a.albumCard(&albums[i])
 		}
 	})
 }
@@ -355,40 +415,52 @@ func artistNames(artists []music.Artist) string {
 
 // albumCard is an album's cover, lifting under the pointer, over its name
 // and the year it came out.
-func (a *app) albumCard(c *ui.Context, al *music.Album) {
+func (a *app) albumCard(al *music.Album) {
 	p := a.pal
-	card := ui.ButtonBase(c).Column().Gap(10).AlignItems(ui.Stretch).FocusRing(false).Label(al.Name)
-	hovered := card.Hovered()
+	id := al.ID
+	hovered := ui.NewSignal(false)
+	card := ui.ButtonBase().Key(id).Style(style.Direction(style.Vertical), style.Gap(10), style.Align(style.Stretch)).FocusRing(false).Label(al.Name)
+	card.OnHover(func(in bool) { hovered.Set(in) })
 	card.Children(func() {
-		art := ui.Box(c).AspectRatio(1).Radius(10)
-		lift := ui.Pose{}
-		if hovered {
-			lift = ui.Pose{Y: -3}
-			art.Shadow(0, 12, 28, -6, p.cardShade)
-		} else {
-			art.Shadow(0, 2, 8, -2, p.cardShade)
-		}
-		art.AnimatePose(lift, ui.Snappy)
-		art.Children(func() { a.coverFill(c, al.ImageURL, 400, 10) })
-		ui.Text(c, al.Name).FontSize(13).FontWeight(500).MaxLines(2).LineHeight(1.35)
+		art := ui.Box().Style(
+			style.AspectRatio(1), style.Radius(10),
+			style.Dynamic(func() style.Attr {
+				if hovered.Get() {
+					return style.Of(
+						style.Y(-3),
+						style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 28, Spread: -6, Color: p.cardShade}),
+					)
+				}
+				return style.Of(
+					style.Y(0),
+					style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: 8, Spread: -2, Color: p.cardShade}),
+				)
+			}),
+			cardLiftAnim,
+		)
+		art.Children(func() { a.coverFill(al.ImageURL, 400, 10) })
+		ui.Text(al.Name).Style(style.FontSize(13), style.FontWeight(500), style.MaxLines(2), style.LineHeight(1.35))
+		r := a.route.Peek()
 		var meta []string
-		if a.route.page != pageArtist && len(al.Artists) > 0 {
+		if r.page != pageArtist && len(al.Artists) > 0 {
 			meta = append(meta, artistNames(al.Artists))
 		}
-		chartEdition := a.route.page == pageBrowse && strings.HasPrefix(a.route.id, "chart-entry?") && al.TrackCount > 0
+		chartEdition := r.page == pageBrowse && strings.HasPrefix(r.id, "chart-entry?") && al.TrackCount > 0
 		if len(al.Released) >= 4 && !chartEdition {
 			meta = append(meta, al.Released[:4])
 		}
-		ui.Text(c, strings.Join(meta, " · ")).FontSize(12).TextColor(p.muted).SingleLine().Margin(-6, 0, 0, 0)
+		ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true), style.Margin(-6, 0, 0, 0))
 		if chartEdition {
 			edition := i18n.Songs(al.TrackCount)
 			if al.Released != "" {
 				edition += " · " + al.Released
 			}
-			ui.Text(c, edition).FontSize(12).TextColor(p.muted).SingleLine().Margin(-8, 0, 0, 0)
+			ui.Text(edition).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true), style.Margin(-8, 0, 0, 0))
 		}
 	})
-	if card.Clicked() && a.can("album") {
-		a.open(route{page: pageAlbum, id: al.ID})
-	}
+	card.OnClick(func() {
+		if a.can("album") {
+			a.open(route{page: pageAlbum, id: id})
+		}
+	})
 }

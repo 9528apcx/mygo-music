@@ -7,7 +7,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
-	"github.com/egoist/mygo/plugins/updater/native"
 
 	"mygo-music/internal/i18n"
 )
@@ -46,12 +45,14 @@ func (a *app) checkCustomAppUpdates() {
 		return
 	}
 	a.checkingAppUpdate = true
+	bump(a.updaterRev)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		_, err := checkAppRelease(ctx)
 		a.post(func() {
 			a.checkingAppUpdate = false
+			bump(a.updaterRev)
 			// The updater keeps the sentinel for an empty tagged feed internal.
 			if err == nil || !strings.HasPrefix(err.Error(), "mygo: checking for updates: no release is published in ") {
 				checkForUpdates()
@@ -75,13 +76,11 @@ func (a *app) useUpdater(language string) {
 	if language == i18n.Chinese {
 		tag = "zh-Hans"
 	}
-	mygo.Use(native.New(updater.Options{Language: tag}))
+	mygo.Use(updater.New(updater.Options{Language: tag}))
 	a.updates = true
 	// A check or an answer in the update window changes what the settings
 	// show.
 	updater.OnChange(func() {
-		if a.settingsWin != nil {
-			a.settingsWin.Invalidate()
-		}
+		bump(a.updaterRev)
 	})
 }
