@@ -564,7 +564,6 @@ func Run() error {
 		a.pl.Normalize = func() bool { return a.settings.Normalize }
 		a.pl.Cache = newSongCache(a.settings.CacheMB)
 		a.pl.LyricCacheDir = userDataDir("lyrics-cache")
-		a.pl.AlignLyrics = true
 		a.pl.Changed = func() {
 			a.keepSession()
 			a.syncCaptions()
@@ -639,7 +638,6 @@ func Run() error {
 		a.quitting = true
 		a.closing.Store(true)
 		if a.pl != nil {
-			a.pl.CancelLyricAlignment()
 			a.pl.FlushScrobble()
 		}
 		a.cancelLastFMAuth()

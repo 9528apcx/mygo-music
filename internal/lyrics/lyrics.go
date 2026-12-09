@@ -14,7 +14,7 @@ import (
 
 // A Line is a line of timed lyrics, with its translation if any, and
 // when each of its words is sung. Timed reports whether Words carry
-// authentic word-level timestamps (YRC, TTML, or acoustic forced alignment)
+// authentic word-level timestamps (YRC or TTML)
 // rather than synthetic LRC-only estimates.
 type Line struct {
 	At          time.Duration

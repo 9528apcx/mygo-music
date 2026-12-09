@@ -39,8 +39,6 @@ var zhCN = map[string]string{
 	"Lyrics timing reset":                                                "歌词同步已归零",
 	"Lyrics earlier by 0.25 s":                                           "歌词提前 0.25 秒",
 	"Lyrics later by 0.25 s":                                             "歌词延后 0.25 秒",
-	"Analyze vocals for this song":                                       "分析这首歌的人声",
-	"Stop vocal analysis":                                                "停止人声分析",
 	"Reset lyrics timing":                                                "重置歌词同步",
 	"%.1f GB used":                                                       "已用 %.1f GB",
 	"%d MB used":                                                         "已用 %d MB",

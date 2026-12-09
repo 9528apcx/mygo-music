@@ -44,23 +44,6 @@ func (a *app) lyricTimingControls() ui.Element {
 	}
 	row := ui.Row().Key("lyric-timing").Style(style.Gap(2), style.Align(style.Center), style.AlignSelf(style.End))
 	row.Children(func() {
-		ui.Show(func() bool { a.ps.rev.Get(); return a.pl.CanAnalyzeVocals() }, func() {
-			ui.DynamicOn(func() bool { a.ps.rev.Get(); return a.pl.AnalyzingVocals() }, func(active bool) {
-				label, icon := T("Analyze vocals for this song"), iconPodcast
-				if active {
-					label, icon = T("Stop vocal analysis"), iconX
-				}
-				btn := iconButton(icon, 20, white.Alpha(0.7), label).Key("vocal-analysis").Tooltip(label)
-				btn.OnClick(func() {
-					if active {
-						a.pl.CancelLyricAlignment()
-						a.syncPlayer()
-					} else {
-						a.pl.AnalyzeVocals()
-					}
-				})
-			})
-		})
 		for _, step := range []struct {
 			key, label, hint string
 			icon             *ui.SVG

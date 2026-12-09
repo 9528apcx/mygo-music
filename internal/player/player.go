@@ -46,8 +46,6 @@ type Player struct {
 	Cache *Cache
 	// LyricCacheDir caches AMLL word-timed TTML files on disk when set.
 	LyricCacheDir string
-	// AlignLyrics enables background calibration against the local recording.
-	AlignLyrics bool
 	// Changed, if set, hears that what plays, where it is or whether it
 	// plays changed.
 	Changed func()
@@ -76,20 +74,17 @@ type Player struct {
 	feeding  bool // the feed is asked
 	awaiting bool // at the queue's end, for what the feed gives
 
-	track        *music.Track
-	out          *audio.Player
-	stream       stream
-	watch        *watched      // stream, as out plays it
-	info         *music.Stream // what the current track streams
-	fade         fader
-	gain         float64 // the current track's normalizing gain
-	loading      bool
-	playing      bool // what the listener wants: false while paused
-	err          string
-	gen          int                // counts loads, to drop the results of stale ones
-	vocalActive  bool               // explicitly requested for this track
-	sourceLyrics []lyrics.Line      // original timing used to identify cached results
-	alignCancel  context.CancelFunc // cancels the active lyric analysis and model process
+	track   *music.Track
+	out     *audio.Player
+	stream  stream
+	watch   *watched      // stream, as out plays it
+	info    *music.Stream // what the current track streams
+	fade    fader
+	gain    float64 // the current track's normalizing gain
+	loading bool
+	playing bool // what the listener wants: false while paused
+	err     string
+	gen     int // counts loads, to drop the results of stale ones
 
 	lyrics       []lyrics.Line
 	lyricsLoaded bool
@@ -678,7 +673,6 @@ func (p *Player) Levels() ([Bands]float32, bool) {
 }
 
 func (p *Player) stop() {
-	p.CancelLyricAlignment()
 	p.scrobble()
 	if out := p.out; out != nil {
 		// Paused first, it fades out over a few milliseconds, rather than
@@ -793,7 +787,6 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 	p.track = &t
 	p.loading, p.playing, p.err = true, play, ""
 	p.awaiting = false
-	p.sourceLyrics = nil
 	p.lyrics, p.lyricsLoaded = nil, false
 	p.pending = from
 	p.recorded = ""
@@ -855,7 +848,6 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 				p.record()
 			}
 			p.sync()
-			p.maybeAlignLyrics(gen)
 			p.getAhead(quality)
 		})
 	}()
@@ -892,12 +884,28 @@ func (p *Player) loadLyrics(gen int, src music.Source, t music.Track) {
 		p.post(func() {
 			if gen == p.gen {
 				p.lyrics = lines
-				p.sourceLyrics = lines
 				p.lyricsLoaded = true
 				p.stateChanged()
-				p.upgradeLyrics(gen, t, lines)
 			}
 		})
+		// Published word timestamps can arrive after the source's line lyrics.
+		if t.Source != "netease-cloud-music" || t.ShowID != "" || len(lines) == 0 || lyrics.HasTimedWords(lines) || p.LyricCacheDir == "" {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		timed, err := lyrics.FetchAMLL(ctx, nil, t.ID, p.LyricCacheDir)
+		if err != nil || !lyrics.HasTimedWords(timed) {
+			return
+		}
+		lyrics.MergeTranslations(timed, lines)
+		p.post(func() {
+			if gen == p.gen {
+				p.lyrics = timed
+				p.stateChanged()
+			}
+		})
+
 	}()
 }
 
