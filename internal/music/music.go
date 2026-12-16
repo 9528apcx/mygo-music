@@ -210,9 +210,10 @@ type TrackCommentReplier interface {
 }
 
 type ShareFriend struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Mutual bool   `json:"mutual"`
+	AvatarURL string `json:"avatarUrl,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Mutual    bool   `json:"mutual"`
 }
 type FriendPage struct {
 	Owner   string        `json:"owner"`

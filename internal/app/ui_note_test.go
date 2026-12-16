@@ -3,6 +3,7 @@ package app
 import (
 	"github.com/egoist/mygo/ui"
 	"mygo-music/internal/music"
+	"strconv"
 	"testing"
 )
 
@@ -15,7 +16,12 @@ func (s *testFriendSharer) Can(k string) bool {
 	return k == "shareFriends" || k == "shareFriend" || s.testNoteSharer.Can(k)
 }
 func (s *testFriendSharer) ShareFriends(offset int) (music.FriendPage, error) {
-	return music.FriendPage{Owner: "7", Friends: []music.ShareFriend{{ID: "9", Name: "Alice"}, {ID: "11", Name: "Bob"}}}, nil
+	friends := []music.ShareFriend{{ID: "9", Name: "Alice"}}
+	for i := 20; i < 50; i++ {
+		friends = append(friends, music.ShareFriend{ID: strconv.Itoa(i), Name: "Listener " + strconv.Itoa(i)})
+	}
+	friends = append(friends, music.ShareFriend{ID: "11", Name: "Bob", Mutual: true})
+	return music.FriendPage{Owner: "7", Friends: friends}, nil
 }
 func (s *testFriendSharer) ShareFriend(owner, target, kind, id, text string) error {
 	s.messages <- [5]string{owner, target, kind, id, text}
@@ -46,6 +52,10 @@ func TestAlbumShareFriend(t *testing.T) {
 	click("Share with NetEase friends")
 	until(t, ch, func() bool { return !a.note.loading })
 	tt.Frame()
+	tt.Scroll(ui.Point{X: 440, Y: 380}, 0, 5000)
+	tt.Frame()
+	click("Bob")
+	click("Back")
 	click("Search friends")
 	tt.Type("bo")
 	tt.Frame()

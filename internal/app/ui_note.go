@@ -148,7 +148,9 @@ func (a *app) noteShareDialog() {
 				hint, draft := T("Write a note…"), d.text
 				if step == writeMessage {
 					hint, draft = T("Add a message…"), d.message
-					ui.Text(d.target.Name).Style(style.FontWeight(600), style.MaxLines(2))
+					ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
+						a.shareRecipient(d.target)
+					})
 				}
 				ta := ui.TextArea(draft).Placeholder(hint).Lines(3, 6)
 				ta.Key("text").Label(hint).AutoFocus().Disabled(func() bool { d.rev.Get(); return d.busy }).Style(style.Radius(10), style.BorderWidth(0), style.Background(p.subtle))
@@ -234,6 +236,11 @@ func (a *app) loadShareFriends() {
 	}()
 }
 
+func (a *app) shareRecipient(f music.ShareFriend) {
+	a.avatar(f.AvatarURL, 24, a.pal.subtle)
+	ui.Text(f.Name).Style(style.FontSize(14), style.FontWeight(600), style.SingleLine(true), style.TextColor(a.pal.text))
+}
+
 func (a *app) friendPicker() {
 	p, d := a.pal, &a.note
 	ui.TextInput(d.query).Placeholder(T("Search friends")).Label(T("Search friends")).AutoFocus()
@@ -248,13 +255,24 @@ func (a *app) friendPicker() {
 		}
 		return out
 	}, slices.Equal)
-	ui.ScrollView().Style(style.Height(func() style.Length {
-		return style.Length(32 * max(1, min(5, len(matches.Get()))))
+	const rowHeight, visibleRows = 32, 5
+	scroll := ui.NewScrollState()
+	// Keep a row above and below the viewport ready without fetching the entire page of avatars.
+	first := ui.NewMemo(func() int { return max(0, int(scroll.Y())/rowHeight-1) })
+	visible := ui.NewMemoFunc(func() []music.ShareFriend {
+		list := matches.Get()
+		start := min(first.Get(), len(list))
+		return list[start:min(len(list), start+visibleRows+3)]
+	}, slices.Equal)
+	ui.ScrollView().TrackScroll(scroll).Style(style.Height(func() style.Length {
+		return style.Length(rowHeight * max(1, min(visibleRows, len(matches.Get()))))
 	})).Children(func() {
 		ui.Column().Children(func() {
-			ui.For(matches, func(f music.ShareFriend) string { return f.ID }, func(f music.ShareFriend) {
-				pillButton(nil, f.Name, style.Transparent, p.text).Style(
-					style.Height(32), style.Radius(7), style.Padding(0, 10, 0, 10),
+			ui.Box().Style(style.Height(func() style.Length { return style.Length(rowHeight * min(first.Get(), len(matches.Get()))) }))
+			ui.For(visible, func(f music.ShareFriend) string { return f.ID }, func(f music.ShareFriend) {
+				button := ui.ButtonBase().Label(f.Name).Style(
+					style.Align(style.Center), style.Justify(style.Start), style.Gap(8),
+					style.Height(rowHeight), style.Radius(7), style.Padding(0, 10, 0, 10),
 					style.Hover(style.Background(p.subtle)),
 				).OnClick(func() {
 					if d.target.ID != f.ID {
@@ -267,7 +285,11 @@ func (a *app) friendPicker() {
 					d.step.Set(writeMessage)
 					bump(d.rev)
 				})
+				button.Children(func() { a.shareRecipient(f) })
 			})
+			ui.Box().Style(style.Height(func() style.Length {
+				return style.Length(rowHeight * max(0, len(matches.Get())-first.Get()-len(visible.Get())))
+			}))
 			ui.Show(func() bool { d.rev.Get(); return !d.loading && d.err == "" && len(matches.Get()) == 0 }, func() { ui.Text(T("No matches in loaded follows")) })
 		})
 	})

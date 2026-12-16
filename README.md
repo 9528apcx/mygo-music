@@ -104,7 +104,7 @@ Export a function for each thing the plugin does. Each takes one object of param
 | `likeComment` | `{trackId, commentId, on}` | |
 | `postComment` | `{trackId, text}` | `Comment` |
 | `replyComment` | `{trackId, commentId, text}` | `Comment` |
-| `shareFriends` | `{offset}` | `{owner, friends: [{id, name, mutual}], next}` (zero ends pagination) |
+| `shareFriends` | `{offset}` | `{owner, friends: [{id, name, avatarUrl, mutual}], next}` (zero ends pagination) |
 | `shareFriend` | `{owner, recipient, kind, id, text}` | Sends one private song or album share |
 | `shareNote` | `{kind, id, text}`; kind is `song` or `album` | |
 | `lyrics` | `{id}` | `{lrc, translation}`, or `{lines}` with timed `words` |
