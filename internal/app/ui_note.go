@@ -115,7 +115,12 @@ func (a *app) noteShareDialog() {
 	ui.DialogBase(d.open, func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
 		panel.Key("music-note").Style(
-			style.Width(430), style.Padding(24), style.Radius(18), style.Gap(12),
+			style.Width(func() style.Length {
+				if d.step.Get() == writeNote {
+					return 430
+				}
+				return 344
+			}), style.Padding(16), style.Radius(16), style.Gap(8),
 			style.Background(p.bg), style.BorderWidth(1), style.BorderColor(p.hairline),
 			style.Shadow(style.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: -12, Color: style.RGBA(0, 0, 0, 0.4)}),
 			dialogAnim,
@@ -131,7 +136,7 @@ func (a *app) noteShareDialog() {
 			}
 			return T("Share")
 		}).Style(style.FontSize(18), style.FontWeight(700))
-		ui.Text(func() string { d.rev.Get(); return d.name }).Style(style.FontSize(15), style.FontWeight(600), style.MaxLines(2))
+		ui.Text(func() string { d.rev.Get(); return d.name }).Style(style.FontSize(13), style.TextColor(p.muted), style.MaxLines(1))
 		ui.DynamicOn(d.step.Get, func(step shareStep) {
 			switch step {
 			case chooseShare:
@@ -143,7 +148,7 @@ func (a *app) noteShareDialog() {
 				hint, draft := T("Write a note…"), d.text
 				if step == writeMessage {
 					hint, draft = T("Add a message…"), d.message
-					ui.Text(d.target.Name+" · UID "+d.target.ID).Style(style.FontWeight(600), style.MaxLines(2))
+					ui.Text(d.target.Name).Style(style.FontWeight(600), style.MaxLines(2))
 				}
 				ta := ui.TextArea(draft).Placeholder(hint).Lines(3, 6)
 				ta.Key("text").Label(hint).AutoFocus().Disabled(func() bool { d.rev.Get(); return d.busy }).Style(style.Radius(10), style.BorderWidth(0), style.Background(p.subtle))
@@ -231,26 +236,27 @@ func (a *app) loadShareFriends() {
 
 func (a *app) friendPicker() {
 	p, d := a.pal, &a.note
-	ui.TextInput(d.query).Placeholder(T("Search by name or UID")).Label(T("Search by name or UID")).AutoFocus()
+	ui.TextInput(d.query).Placeholder(T("Search friends")).Label(T("Search friends")).AutoFocus()
 	matches := ui.NewMemoFunc(func() []music.ShareFriend {
 		d.rev.Get()
 		q := strings.ToLower(strings.TrimSpace(d.query.Get()))
 		var out []music.ShareFriend
 		for _, f := range d.friends {
-			if strings.Contains(strings.ToLower(f.Name), q) || strings.Contains(f.ID, q) {
+			if strings.Contains(strings.ToLower(f.Name), q) {
 				out = append(out, f)
 			}
 		}
 		return out
 	}, slices.Equal)
-	ui.ScrollView().Style(style.Height(190)).Children(func() {
-		ui.Column().Style(style.Gap(4)).Children(func() {
+	ui.ScrollView().Style(style.Height(func() style.Length {
+		return style.Length(32 * max(1, min(5, len(matches.Get()))))
+	})).Children(func() {
+		ui.Column().Children(func() {
 			ui.For(matches, func(f music.ShareFriend) string { return f.ID }, func(f music.ShareFriend) {
-				label := f.Name + " · UID " + f.ID
-				if f.Mutual {
-					label += " · " + T("Mutual")
-				}
-				pillButton(nil, label, p.subtle, p.text).OnClick(func() {
+				pillButton(nil, f.Name, style.Transparent, p.text).Style(
+					style.Height(32), style.Radius(7), style.Padding(0, 10, 0, 10),
+					style.Hover(style.Background(p.subtle)),
+				).OnClick(func() {
 					if d.target.ID != f.ID {
 						d.message.Set("")
 					}

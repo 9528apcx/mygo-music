@@ -46,10 +46,10 @@ func TestAlbumShareFriend(t *testing.T) {
 	click("Share with NetEase friends")
 	until(t, ch, func() bool { return !a.note.loading })
 	tt.Frame()
-	click("Search by name or UID")
+	click("Search friends")
 	tt.Type("bo")
 	tt.Frame()
-	click("Bob · UID 11")
+	click("Bob")
 	if len(src.sent)+len(src.messages) != 0 {
 		t.Fatal("sent without confirmation")
 	}
