@@ -328,6 +328,15 @@ func (p *Plugin) ReplyComment(trackID, commentID, text string) (*music.Comment, 
 	return &cm, nil
 }
 
+func (p *Plugin) ShareFriends(offset int) (music.FriendPage, error) {
+	var page music.FriendPage
+	err := p.call("shareFriends", map[string]int{"offset": offset}, &page)
+	return page, err
+}
+func (p *Plugin) ShareFriend(owner, recipient, kind, id, text string) error {
+	return p.call("shareFriend", map[string]string{"owner": owner, "recipient": recipient, "kind": kind, "id": id, "text": text}, nil)
+}
+
 func (p *Plugin) ShareNote(kind, id, text string) error {
 	return p.call("shareNote", map[string]string{"kind": kind, "id": id, "text": text}, nil)
 }

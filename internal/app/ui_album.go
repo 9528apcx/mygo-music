@@ -268,7 +268,7 @@ func (a *app) albumHeader(d *albumData) {
 				if writer := noteWriter(lib); writer != nil && al.ID != "" && !strings.HasPrefix(al.ID, "show:") {
 					pillButton(iconShare, "", p.subtle, p.text).Key("share-note").Style(
 						style.Width(36), style.Padding(0, 0, 0, 0), style.Justify(style.Center),
-					).Label(T("Share to Music Notes")).OnClick(func() {
+					).Label(shareLabel(lib)).OnClick(func() {
 						a.openMusicNote(lib, writer, "album", al.ID, al.Name)
 					})
 				}

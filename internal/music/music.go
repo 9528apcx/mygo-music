@@ -209,6 +209,21 @@ type TrackCommentReplier interface {
 	ReplyComment(trackID, commentID, text string) (*Comment, error)
 }
 
+type ShareFriend struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Mutual bool   `json:"mutual"`
+}
+type FriendPage struct {
+	Owner   string        `json:"owner"`
+	Friends []ShareFriend `json:"friends"`
+	Next    int           `json:"next"`
+}
+type FriendSharer interface {
+	ShareFriends(offset int) (FriendPage, error)
+	ShareFriend(owner, recipient, kind, id, text string) error
+}
+
 // NoteSharer publishes a song or album to the source's music notes.
 type NoteSharer interface {
 	ShareNote(kind, id, text string) error

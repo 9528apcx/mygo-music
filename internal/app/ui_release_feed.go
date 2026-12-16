@@ -266,7 +266,7 @@ func (a *app) albumItems(lib *library, al *music.Album) func(m *ui.Menu) {
 		}
 		if writer := noteWriter(lib); writer != nil && al.ID != "" && !strings.HasPrefix(al.ID, "show:") {
 			m.Separator()
-			m.Item(T("Share to Music Notes")).OnClick(func() {
+			m.Item(shareLabel(lib)).OnClick(func() {
 				a.openMusicNote(lib, writer, "album", al.ID, al.Name)
 			})
 		}

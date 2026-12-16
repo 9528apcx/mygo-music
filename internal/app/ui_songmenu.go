@@ -47,7 +47,7 @@ func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
 		}
 		if writer := noteWriter(lib); writer != nil && tr.ID != "" && tr.ShowID == "" {
 			m.Separator()
-			m.Item(T("Share to Music Notes")).OnClick(func() {
+			m.Item(shareLabel(lib)).OnClick(func() {
 				a.openMusicNote(lib, writer, "song", tr.ID, tr.Name)
 			})
 		}
