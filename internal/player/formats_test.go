@@ -103,7 +103,36 @@ func TestFragmentedAAC(t *testing.T) {
 	if db := snr(got[prime*2:], whole); db < 20 {
 		t.Errorf("%.1f dB from the whole file", db)
 	}
-	seekLands(t, b, got, 0.05, 0, 1, 4096, 50000, 123457)
+	// Native AAC decoders synthesize noise differently after a seek.
+	// Compare the signal over two packets and require the requested frame
+	// to match better than either neighbouring frame.
+	s, err := openStream(downloaded(b), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	buf := make([]float32, 4096)
+	for _, frame := range []int64{0, 1, 4096, 50000, 123457} {
+		if err := s.SetPosition(frame); err != nil {
+			t.Fatal(err)
+		}
+		for off := 0; off < len(buf); {
+			n, err := s.Read(buf[off:])
+			if err != nil || n == 0 {
+				t.Fatalf("seek to %d: read %d samples: %v", frame, n, err)
+			}
+			off += n
+		}
+		db := snr(buf, got[frame*2:])
+		if math.IsNaN(db) || db < 20 {
+			t.Errorf("seek to %d: %.1f dB from decoding straight through", frame, db)
+		}
+		for _, near := range []int64{frame - 1, frame + 1} {
+			if near >= 0 && snr(buf, got[near*2:]) >= db {
+				t.Errorf("seek to %d matches frame %d at least as well", frame, near)
+			}
+		}
+	}
 }
 
 // AAC's packets each decode to 1024 frames, whatever its container says they

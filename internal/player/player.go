@@ -6,7 +6,6 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
-	"slices"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -225,28 +224,6 @@ func (p *Player) PlayQueue(tracks []music.Track, start int) {
 // playing in its place.
 func (p *Player) PlayTrack(tracks []music.Track, i int) {
 	p.playQueue(tracks, i, stay)
-}
-
-// PlayNext puts a track immediately after the current one in play order.
-// With an empty queue, it starts the track.
-func (p *Player) PlayNext(track music.Track) {
-	if p.at < 0 {
-		p.PlayTrack([]music.Track{track}, 0)
-		return
-	}
-	index := p.order[p.at] + 1
-	p.queue = slices.Insert(p.queue, index, track)
-	for i, queued := range p.order {
-		if queued >= index {
-			p.order[i]++
-		}
-	}
-	p.order = slices.Insert(p.order, p.at+1, index)
-	if p.awaiting {
-		p.load(p.at + 1)
-		return
-	}
-	p.sync()
 }
 
 // PlayShuffled replaces the queue with tracks in a random order, any of them

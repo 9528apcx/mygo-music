@@ -30,7 +30,7 @@ func TestPropertyPlayNextPreservesOrderInvariants(t *testing.T) {
 		inserts := 1 + rng.IntN(5)
 		for k := range inserts {
 			nextTrack := music.Track{ID: fmt.Sprintf("next-%d-%d", trial, k), Name: "Next"}
-			p.PlayNext(nextTrack)
+			p.PlayNext([]music.Track{nextTrack})
 
 			if len(p.queue) != len(p.order) {
 				t.Fatalf("trial %d insert %d: queue len %d != order len %d", trial, k, len(p.queue), len(p.order))

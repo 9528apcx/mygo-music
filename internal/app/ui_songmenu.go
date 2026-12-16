@@ -35,10 +35,17 @@ func (a *app) songMenu(tr *music.Track, size float32, color s.Color) ui.Element 
 func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
 	return func(m *ui.Menu) {
 		lib := a.trackLib(tr)
-		if !tr.Unavailable {
+		// Into the queue, but the song playing, already there.
+		if cur := a.pl.Current(); !tr.Unavailable && (cur == nil || !sameTrack(cur, tr)) {
 			m.Item(T("Play Next")).OnClick(func() {
-				a.pl.PlayNext(*tr)
+				a.pl.PlayNext([]music.Track{*tr})
+				a.toast.Set(T("Playing next"))
 			})
+			m.Item(T("Add to Queue")).OnClick(func() {
+				a.pl.Enqueue([]music.Track{*tr})
+				a.toast.Set(T("Added to the queue"))
+			})
+			m.Separator()
 		}
 		if tr.URL != "" {
 			m.Item(T("Copy Link")).OnClick(func() {
