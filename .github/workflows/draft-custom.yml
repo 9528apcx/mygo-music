@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Custom release version (X.Y.Z)
+        description: Custom release version (X.Y.Z or X.Y.Z-suffix)
         required: true
         type: string
       notes:
@@ -37,7 +37,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v7
@@ -77,3 +77,4 @@ jobs:
           TARGET: ${{ needs.build.outputs.sha }}
         run: |
           gh release create "custom-v$VERSION" assets/* --repo "$GITHUB_REPOSITORY" --target "$TARGET" --draft --generate-notes
+
